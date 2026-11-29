@@ -10,7 +10,7 @@ python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 12) else "Python 3
 if [ ! -x .venv/bin/python ]; then
   python3 -m venv .venv
 fi
-if ! .venv/bin/python -c 'import openpyxl, pypdf' >/dev/null 2>&1; then
+if ! .venv/bin/python -c 'import pypdf' >/dev/null 2>&1; then
   echo "Première ouverture : installation des dépendances de Clair…"
 fi
 .venv/bin/python -m pip install --disable-pip-version-check -q -r requirements.txt

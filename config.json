@@ -1,7 +1,5 @@
 {
-  "title": "Clair — Explorer le programme",
-  "example": false,
-  "source": "data/source/programme.xlsx",
+  "title": "Clair — Explorer les mandats",
   "embedding": {
     "model": "Xenova/multilingual-e5-small",
     "revision": "761b726dd34fb83930e26aab4e9ac3899aa1fa78",

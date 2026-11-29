@@ -30,7 +30,7 @@ Les synthèses sont des réponses d’IA à vérifier dans les références. San
 
 Le dépôt est public. Les protections de branche sont disponibles avec GitHub Free, les runners GitHub Actions standards sont gratuits pour les dépôts publics et GitHub Pages convient au site statique. Aucun abonnement d’IA ni clé API n’est nécessaire pour la recherche et la génération locales.
 
-Les limites de stockage, cache, artefacts et hébergement restent applicables ; les runners de grande taille sont payants. Le workflow utilise un runner Ubuntu standard et conserve l’artefact Excel trois jours. Aucune option payante supplémentaire n’est activée par le projet.
+Les limites de stockage, cache, artefacts et hébergement restent applicables ; les runners de grande taille sont payants. Le workflow utilise un runner Ubuntu standard. Chaque mandat possède ses données et son index ; les modèles et les vecteurs inchangés peuvent être réutilisés en cache. Aucune option payante supplémentaire n’est activée par le projet.
 
 ## Sources techniques
 

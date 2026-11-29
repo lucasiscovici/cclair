@@ -1,6 +1,6 @@
 'use strict';
 const $=selector=>document.querySelector(selector);
-const state={schema:null,revision:null,token:null,table:'mesures',page:1,rows:[],total:0,queue:[],form:null,preview:null,stale:false,busy:false,request:0};
+const state={catalog:null,mandate:null,schema:null,revision:null,token:null,table:'mesures',page:1,rows:[],total:0,queue:[],form:null,preview:null,pendingFiles:false,stale:false,busy:false,request:0};
 const labels={add:'Ajout',update:'Modification',delete:'Suppression',rename:'Renommage'};
 const symbols={mesures:'▤',bilans:'◷',preuves:'◇',citations:'❞',sources:'▱',methode:'⊙',thematiques:'⊞'};
 const descriptions={mesures:'Les engagements, leur formulation et leurs repères.',bilans:'Les constats, verdicts, justifications et limites.',preuves:'Les faits établis et leurs liens avec les mesures et les sources.',citations:'Les passages exacts conservés avec leurs références.',sources:'Les documents et leurs informations de provenance.',methode:'Les conventions qui accompagnent la lecture des données.',thematiques:'Les associations entre les mesures et leurs thématiques.'};
@@ -17,29 +17,67 @@ const brief=(text,limit=180)=>text.length>limit?text.slice(0,limit-1)+'…':text
 function showMessage(target,message,type='info'){const node=$(target);node.textContent=message;node.className='notice'+(type==='info'?'':' '+type);node.hidden=!message;node.setAttribute('role',type==='error'?'alert':'status')}
 function clearMessage(target){$(target).hidden=true;$(target).textContent=''}
 function markStale(){state.stale=true;state.preview=null;$('#stale-banner').hidden=false;$('#apply-preview').disabled=true;updateQueue()}
-async function api(path,{method='GET',body,raw=false}={}){
- const headers={Accept:'application/json'};if(method!=='GET'){headers['X-Clair-Token']=state.token;headers['Content-Type']=raw?'application/octet-stream':'application/json';if(raw)headers['X-Clair-Revision']=state.revision}
- const response=await fetch(path,{method,headers,body:body===undefined?undefined:raw?body:JSON.stringify(body),cache:'no-store'});
+async function api(path,{method='GET',body}={}){
+ const url=new URL(path,location.origin);if(url.pathname!=='/api/mandats'&&state.mandate)url.searchParams.set('mandat',state.mandate);
+ const headers={Accept:'application/json'};if(method!=='GET'){headers['X-Clair-Token']=state.token;headers['Content-Type']='application/json'}
+ const response=await fetch(url.pathname+url.search,{method,headers,body:body===undefined?undefined:JSON.stringify(body),cache:'no-store'});
  let result;try{result=await response.json()}catch{throw Error('Le serveur local n’a pas répondu comme prévu. Vérifiez qu’il est toujours ouvert.')}
  if(!response.ok){if(result.code==='stale_revision')markStale();else if(result.code==='preview_expired'){state.preview=null;$('#apply-preview').disabled=true;}const error=Error(result.error||'Cette opération n’a pas abouti.');error.status=response.status;error.code=result.code;throw error}
  return result;
 }
-function setBusy(busy,message=''){state.busy=busy;$('#add-row').disabled=busy||!state.schema;$('#preview-open').disabled=busy||state.stale;$('#queue-preview').disabled=busy||state.stale;$('#apply-preview').disabled=busy||state.stale||!state.preview;$('#import-preview').disabled=busy||!$('#import-file').files.length||state.stale;$('#refresh').disabled=busy;$('#queue-open').disabled=busy;$('#stage-row').disabled=busy;$('#delete-row').disabled=busy;$('#delete-confirm').disabled=busy;$('#clear-queue').disabled=busy||!state.queue.length;$('#preview-retry').disabled=busy;document.querySelector('[data-close="preview-dialog"]').disabled=busy;$('#list-state').textContent=message}
+function setBusy(busy,message=''){state.busy=busy;$('#add-row').disabled=busy||!state.schema;$('#search').disabled=busy||!state.schema;$('#preview-open').disabled=busy||state.stale;$('#files-preview').disabled=busy||state.stale;$('#queue-preview').disabled=busy||state.stale;$('#apply-preview').disabled=busy||state.stale||!state.preview;$('#mandate-select').disabled=busy||!state.catalog?.mandats.length;$('#mandate-new').disabled=busy||!state.catalog||Boolean(state.catalog.legacy);$('#mandate-create').disabled=busy;for(const input of $('#mandate-form').querySelectorAll('input,textarea'))input.disabled=busy;$('#refresh').disabled=busy;$('#queue-open').disabled=busy;$('#stage-row').disabled=busy;$('#delete-row').disabled=busy;$('#delete-confirm').disabled=busy;$('#clear-queue').disabled=busy||!state.queue.length;$('#preview-retry').disabled=busy;document.querySelector('[data-close="preview-dialog"]').disabled=busy;$('#list-state').textContent=message}
 async function start(){
- try{setBusy(true,'Connexion…');const result=await api('/api/state');state.schema=result;state.revision=result.revision;state.token=result.token;state.stale=false;$('#stale-banner').hidden=true;
+ try{setBusy(true,'Connexion…');await loadCatalog();if(!state.mandate&&!state.catalog.legacy){state.schema=null;$('#tables').replaceChildren();$('#table-title').textContent='Votre atelier';$('#table-description').textContent='Créez un premier mandat pour commencer.';$('#rows').replaceChildren(empty('Aucun mandat pour le moment','Créez un mandat, puis ajoutez sa première mesure.'));return}const result=await api('/api/state');state.schema=result;state.pendingFiles=Boolean(result.sync_required);$('#files-pending').hidden=!state.pendingFiles;$('#export-csv').setAttribute('aria-disabled',String(state.pendingFiles));$('#list-heading').textContent=state.pendingFiles?'Les éléments à vérifier':'Les éléments enregistrés';state.revision=result.revision;state.token=result.token;state.stale=false;$('#stale-banner').hidden=true;
   if(!meta(state.table))state.table=Object.keys(result.tables)[0];$('#environment').textContent=result.demo?'Démo locale':'Local';$('#environment').classList.toggle('demo',Boolean(result.demo));$('#local-note').textContent=result.demo?'Mode démo : vous travaillez dans une copie temporaire. Les fichiers du dépôt et le site publié restent inchangés.':'Les changements sont enregistrés dans les fichiers locaux. La publication sur le site reste une étape séparée.';
   $('#revision-label').textContent='Version locale · '+result.revision.slice(0,10);if(result.pending_input_error)showMessage('#global-message',result.pending_input_error,'warning');renderTables();updateQueue();await loadRows();
- }catch(error){showMessage('#global-message',error.message,'error');$('#rows').replaceChildren(empty('Le serveur local est indisponible','Gardez le terminal de l’éditeur ouvert, puis cliquez sur Actualiser.'))}
+ }catch(error){state.schema=null;$('#tables').replaceChildren();showMessage('#global-message',error.message,'error');if(error.code==='unknown_mandat'){state.preview=null;state.pendingFiles=false;$('#files-pending').hidden=true;$('#table-title').textContent='Mandat introuvable';$('#table-description').textContent='Choisissez un mandat valide dans le sélecteur ci-dessus.';$('#rows').replaceChildren(empty('Aucune donnée sélectionnée','Aucun autre mandat n’a été ouvert. Choisissez explicitement le mandat à éditer.'))}else $('#rows').replaceChildren(empty('Le serveur local est indisponible','Gardez le terminal de l’éditeur ouvert, puis cliquez sur Actualiser.'))}
  finally{setBusy(false)}
+}
+function currentMandate(){return state.catalog?.mandats.find(m=>m.id===state.mandate)}
+async function loadCatalog(){
+ const catalog=await api('/api/mandats');state.catalog=catalog;state.token=catalog.token;
+ const url=new URL(location.href),provided=state.mandate!==null||url.searchParams.has('mandat');
+ const requested=state.mandate!==null?state.mandate:url.searchParams.get('mandat');
+ state.mandate=provided?requested:catalog.legacy?null:catalog.defaultMandat||catalog.mandats[0]?.id||null;
+ renderMandates();
+ if(provided&&!currentMandate()){const error=Error('Le mandat « '+(requested||'identifiant vide')+' » est introuvable. Choisissez un mandat valide dans le sélecteur.');error.code='unknown_mandat';throw error}
+}
+function renderMandates(){
+ const menu=$('#mandate-select');menu.replaceChildren();if(state.mandate!==null&&!currentMandate()){const missing=el('option','','Mandat introuvable');missing.value=state.mandate;missing.disabled=true;menu.append(missing)}for(const metadata of state.catalog.mandats){const option=el('option','',metadata.title);option.value=metadata.id;menu.append(option)}
+ if(!menu.children.length){const option=el('option','',state.catalog.legacy?'Jeu de données local':'Aucun mandat créé');option.value='';menu.append(option)}
+ menu.value=state.mandate||'';const metadata=currentMandate();$('#mandate-context').textContent=metadata?[metadata.person,metadata.office,metadata.territory,metadata.startYear+(metadata.endYear==null?' · fin non renseignée':'–'+metadata.endYear),metadata.assessmentDate?'Bilan arrêté au '+metadata.assessmentDate.split('-').reverse().join('/'):''].filter(Boolean).join(' · '):state.mandate!==null?'Ce mandat ne figure pas dans le catalogue. Choisissez un autre mandat.':state.catalog.legacy?'Données CSV dans ce dossier.':'Chaque mandat aura ses propres données et ses références.';
+ const url=new URL(location.href);if(state.mandate!==null)url.searchParams.set('mandat',state.mandate);else url.searchParams.delete('mandat');history.replaceState(null,'',url.pathname+url.search);
+ $('#export-csv').href='/api/export.csv.zip'+(state.mandate?'?'+new URLSearchParams({mandat:state.mandate}):'');$('#export-csv').hidden=!metadata&&!(state.catalog.legacy&&state.mandate===null);
+ $('#environment').textContent=state.catalog.demo?'Démo locale':'Local';$('#environment').classList.toggle('demo',Boolean(state.catalog.demo));
+}
+async function switchMandate(id){
+ if(state.busy||id===state.mandate){$('#mandate-select').value=state.mandate||'';return}
+ if((state.queue.length||formDirty())&&!await confirmAction('Changer de mandat et abandonner ce brouillon ?','Le lot en attente et les champs non ajoutés au lot concernent le mandat actuel. Ils seront retirés de cette page. Les données enregistrées restent inchangées.','Changer de mandat')){$('#mandate-select').value=state.mandate||'';return}
+ state.queue=[];state.form=null;state.preview=null;state.schema=null;state.pendingFiles=false;$('#files-pending').hidden=true;state.mandate=id;state.table='mesures';state.page=1;state.request++;$('#search').value='';for(const dialog of document.querySelectorAll('dialog[open]'))dialog.close();clearMessage('#global-message');await start();
+}
+let customMandateId=false,customMandateTitle=false;
+function proposeMandateNames(){
+ const person=$('#mandate-person').value.trim(),office=$('#mandate-office').value.trim(),start=$('#mandate-start').value,end=$('#mandate-end').value;
+ if(!customMandateId)$('#mandate-id').value=normal([person,start,end].filter(Boolean).join('-')).replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,100);
+ if(!customMandateTitle)$('#mandate-name').value=[person,office,start?start+(end?'–'+end:''):''].filter(Boolean).join(' · ');
+}
+function openNewMandate(){if(state.busy)return;$('#mandate-form').reset();customMandateId=false;customMandateTitle=false;clearMessage('#mandate-message');$('#mandate-dialog').showModal();$('#mandate-person').focus()}
+async function createMandate(event){
+ event.preventDefault();if(state.busy)return;
+ if(state.queue.length&&!await confirmAction('Créer un mandat et quitter ce brouillon ?','La création ouvre le nouveau mandat vide. Le lot en attente du mandat actuel sera abandonné, sans modifier les données enregistrées.','Créer le mandat'))return;
+ const values=Object.fromEntries(new FormData($('#mandate-form')));values.startYear=Number(values.startYear);values.endYear=values.endYear?Number(values.endYear):null;if(values.endYear!==null&&values.endYear<values.startYear){showMessage('#mandate-message','L’année de fin doit être égale ou postérieure à l’année de début.','error');return}
+ setBusy(true);clearMessage('#mandate-message');try{const result=await api('/api/mandats',{method:'POST',body:values});state.queue=[];state.form=null;state.preview=null;state.schema=null;state.pendingFiles=false;$('#files-pending').hidden=true;state.mandate=result.mandat.id;state.table='mesures';state.page=1;state.request++;$('#search').value='';$('#mandate-dialog').close();await start();showMessage('#global-message','Le mandat a été créé avec sept tables vides. Ajoutez votre première mesure pour commencer.')}
+ catch(error){showMessage('#mandate-message',error.message,'error')}finally{setBusy(false)}
 }
 function renderTables(){
  const nav=$('#tables');nav.replaceChildren();
  for(const [slug,table]of Object.entries(state.schema.tables)){const b=button('', 'table-button',()=>selectTable(slug));b.setAttribute('aria-current',slug===state.table?'true':'false');b.append(el('span','table-symbol',symbols[slug]||'◇'),el('span','',table.name),el('span','table-count',table.count));nav.append(b)}
  $('#table-title').textContent=meta(state.table).name;$('#table-description').textContent=descriptions[state.table]||'Consultez et modifiez les éléments du programme.';$('#search').setAttribute('aria-label','Rechercher dans '+meta(state.table).name);
 }
-async function selectTable(table){if(state.busy||table===state.table)return;state.table=table;state.page=1;$('#search').value='';renderTables();await loadRows()}
+async function selectTable(table){if(state.busy||!state.schema||table===state.table)return;state.table=table;state.page=1;$('#search').value='';renderTables();await loadRows()}
 function empty(title,message){const block=el('div','empty');block.append(el('span','','◇'),el('h3','',title),el('p','',message));return block}
 async function loadRows(){
+ if(!state.schema)return;
  const request=++state.request,table=state.table;$('#list-state').textContent='Chargement…';$('#rows').setAttribute('aria-busy','true');
  try{const query=new URLSearchParams({table,q:$('#search').value,page:String(state.page),page_size:'40'});const result=await api('/api/rows?'+query);if(request!==state.request)return;
   if(result.revision!==state.revision)markStale();state.rows=result.rows;state.total=result.total;state.page=result.page;renderRows();
@@ -53,7 +91,7 @@ function renderRows(){
  if(state.page===1)for(const item of additions)if(normal(Object.values(item.op.row).join(' ')).includes(query))list.append(recordCard(state.table,item.op.row,item));
  for(const row of state.rows)list.append(recordCard(state.table,localRow(state.table,row),entryFor(state.table,rowKey(state.table,row)),row));
  if(!list.children.length)list.append(empty(query?'Aucun résultat':'Cette table est vide',query?'Essayez un identifiant ou une expression plus courte.':'Utilisez « Ajouter un élément » pour préparer une première ligne.'));
- $('#result-count').textContent=state.total+' élément'+(state.total>1?'s':'')+' enregistré'+(state.total>1?'s':'')+(additions.length?' · '+additions.length+' ajout'+(additions.length>1?'s':'')+' dans le lot':'');renderPagination();
+ $('#add-row').textContent=state.table==='mesures'&&!meta(state.table).count?'＋ Ajouter la première mesure':'＋ Ajouter un élément';$('#result-count').textContent=state.total+' élément'+(state.total>1?'s':'')+(state.pendingFiles?' dans la vue':' enregistré'+(state.total>1?'s':''))+(additions.length?' · '+additions.length+' ajout'+(additions.length>1?'s':'')+' dans le lot':'');renderPagination();
 }
 function recordCard(table,row,entry,original=row){
  const article=el('article','record-card'+(entry?' pending':'')+(entry?.op.action==='delete'?' record-deleted':'')),content=el('div'),metadata=el('div','record-meta');
@@ -81,7 +119,7 @@ function resolveConfirm(answer){$('#confirm-dialog').close();const resolve=confi
 async function canLeaveForm(){return !formDirty()||await confirmAction('Quitter sans garder ces changements ?','Les modifications de ce formulaire n’ont pas été ajoutées au lot. Les opérations déjà présentes dans le lot restent conservées.','Quitter le formulaire')}
 async function closeEditor(){if(!await canLeaveForm())return;$('#edit-dialog').close();state.form=null}
 async function openEditor(table,row=null,entry=null,seed={}){
- if(state.busy)return;
+ if(state.busy||!meta(table))return;
  if($('#edit-dialog').open&&!await canLeaveForm())return;
  const isNew=entry?.op.action==='add'||!row;const baseline=entry?entry.baseline:row?{...row}:{};
  const current=entry?.op.action==='add'?{...entry.op.row}:entry?.op.action==='update'?{...baseline,...entry.op.changes}:row?{...row}:{...seed};
@@ -109,7 +147,7 @@ function filterFields(){
 function selectTab(name){for(const tab of ['fields','relations']){$('#'+tab+'-tab').setAttribute('aria-selected',tab===name?'true':'false');$('#'+tab+'-tab').tabIndex=tab===name?0:-1;$('#'+tab+'-panel').hidden=tab!==name}$('#stage-row').hidden=name!=='fields';$('#delete-row').hidden=state.form?.isNew||name!=='fields'}
 async function loadRelations(){
  const form=state.form;$('#relations').replaceChildren();if(form.isNew){$('#relation-state').textContent='Les relations seront disponibles après l’enregistrement de cet élément.';return}
- $('#relation-state').textContent='Chargement des éléments liés…';try{const result=await api('/api/related?'+new URLSearchParams({table:form.table,id:form.originKey}));if(state.form!==form)return;form.relations=result.tables;renderRelations(result.tables);$('#relation-state').textContent='Relations de la version enregistrée. Les changements du lot apparaîtront dans l’aperçu.'}
+ $('#relation-state').textContent='Chargement des éléments liés…';try{const result=await api('/api/related?'+new URLSearchParams({table:form.table,id:form.originKey}));if(state.form!==form)return;form.relations=result.tables;renderRelations(result.tables);$('#relation-state').textContent=state.pendingFiles?'Relations rapprochées depuis les fichiers, avant validation. Aucun lien n’a encore été réécrit.':'Relations de la version enregistrée. Les changements du lot apparaîtront dans l’aperçu.'}
  catch(error){if(state.form===form)$('#relation-state').textContent=error.message}
 }
 function renderRelations(tables){
@@ -131,7 +169,7 @@ function stageForm(event){
  $('#edit-dialog').close();state.form=null;queueChanged();showMessage('#global-message','Le changement a été ajouté au lot. Prévisualisez le lot avant de l’enregistrer.');
 }
 function queueChanged(){state.preview=null;updateQueue();renderRows();if($('#queue-dialog').open)renderQueue()}
-function updateQueue(){const count=state.queue.length;$('#pending-bar').hidden=!count;$('#pending-count').textContent=count+' opération'+(count>1?'s':'')+' en attente';$('#preview-open').disabled=state.busy||state.stale;$('#queue-preview').disabled=state.busy||state.stale||!count;$('#apply-preview').disabled=state.busy||state.stale||!state.preview;$('#clear-queue').disabled=state.busy||!count}
+function updateQueue(){const count=state.queue.length;$('#files-preview').hidden=Boolean(count);$('#pending-bar').hidden=!count;$('#pending-count').textContent=count+' opération'+(count>1?'s':'')+' en attente';$('#preview-open').disabled=state.busy||state.stale;$('#queue-preview').disabled=state.busy||state.stale||!count;$('#apply-preview').disabled=state.busy||state.stale||!state.preview;$('#clear-queue').disabled=state.busy||!count}
 function openQueue(){if(state.busy)return;renderQueue();if(!$('#queue-dialog').open)$('#queue-dialog').showModal()}
 function renderQueue(){
  const root=$('#queue-list');root.replaceChildren();if(!state.queue.length){root.append(empty('Le lot est vide','Ajoutez ou modifiez un élément pour préparer un changement.'));return}
@@ -146,17 +184,17 @@ function stageDelete(){if(state.busy)return;const form=state.form;const previous
 const sizeOf=value=>Array.isArray(value)?value.length:value&&typeof value==='object'?Object.keys(value).length:0;
 function changeTotals(changes){return Object.values(changes||{}).reduce((counts,table)=>{counts.added+=sizeOf(table.added);counts.modified+=sizeOf(table.modified);counts.deleted+=sizeOf(table.deleted);counts.renamed+=sizeOf(table.renamed);return counts},{added:0,modified:0,deleted:0,renamed:0})}
 async function previewOperations(){
- if(!state.queue.length||state.stale||state.busy)return;$('#queue-dialog').close();clearMessage('#global-message');setBusy(true,'Vérification du lot…');try{const preview=await api('/api/preview',{method:'POST',body:{operations:state.queue.map(item=>item.op),expected_revision:state.revision}});showPreview(preview,'operations')}
+ if((!state.queue.length&&!state.pendingFiles)||state.stale||state.busy)return;$('#queue-dialog').close();clearMessage('#global-message');setBusy(true,'Vérification du lot…');try{const preview=await api('/api/preview',{method:'POST',body:{operations:state.queue.map(item=>item.op),expected_revision:state.revision}});showPreview(preview)}
  catch(error){showMessage('#global-message',error.message,'error')}
  finally{setBusy(false)}
 }
-function showPreview(preview,kind){
- state.preview={...preview,kind};$('#preview-retry').hidden=true;$('#preview-intro').textContent=kind==='import'?'Cet aperçu compare le classeur complet aux fichiers actuels. Relisez notamment les suppressions et les renommages.':'Cet aperçu est calculé par le serveur local sur les données actuelles. Il inclut les changements propagés aux éléments liés.';
- const counts=changeTotals(preview.changes),summary=$('#preview-summary');summary.replaceChildren();for(const [key,label]of [['added','Ajouts'],['modified','Modifications'],['deleted','Suppressions'],['renamed','Renommages']]){const stat=el('div','summary-stat');stat.append(el('strong','',counts[key]),el('span','',label));summary.append(stat)}
+function showPreview(preview){
+ state.preview={...preview};$('#preview-retry').hidden=true;$('#preview-intro').textContent=(currentMandate()?'Mandat : '+currentMandate().title+'. ':'')+(preview.type==='sync'?'Cet aperçu vérifie les changements déjà présents dans les CSV et les réparations de liens à enregistrer.':'Cet aperçu est calculé sur les données actuelles et inclut les changements propagés aux éléments liés.');
+ const counts=changeTotals(preview.type==='sync'?preview.pending_input_changes:preview.changes),summary=$('#preview-summary');summary.replaceChildren();for(const [key,label]of [['added','Ajouts'],['modified','Modifications'],['deleted','Suppressions'],['renamed','Renommages']]){const stat=el('div','summary-stat');stat.append(el('strong','',counts[key]),el('span','',label));summary.append(stat)}
  const notices=$('#preview-notices');notices.replaceChildren();const pending=changeTotals(preview.pending_input_changes);if(Object.values(pending).some(Boolean)){const notice=el('div','notice warning');notice.append(el('strong','','Des changements de fichiers étaient déjà présents.'),el('p','','L’enregistrement inclut leur synchronisation : '+pending.added+' ajouts, '+pending.modified+' modifications, '+pending.deleted+' suppressions et '+pending.renamed+' renommages.'));notices.append(notice)}
- const renames=[];for(const [table,changes]of Object.entries(preview.changes||{}))for(const [oldId,newId]of Object.entries(changes.renamed||{}))renames.push((meta(table)?.name||table)+' : '+oldId+' → '+newId);
+ const renames=[];for(const changeset of [preview.pending_input_changes,preview.changes])for(const [table,changes]of Object.entries(changeset||{}))for(const [oldId,newId]of Object.entries(changes.renamed||{})){const label=(meta(table)?.name||table)+' : '+oldId+' → '+newId;if(!renames.includes(label))renames.push(label)}
  if(renames.length){const notice=el('div','notice');notice.append(el('strong','','Les anciens identifiants restent reliés aux nouveaux.'));const list=el('ul','alias-list');for(const rename of renames)list.append(el('li','',rename));notice.append(list);notices.append(notice)}
- const details=$('#preview-details');details.replaceChildren();for(const detail of preview.details||[])details.append(changeCard(detail));if(!details.children.length)details.append(empty('Aucune différence de champ à afficher','Les compteurs ci-dessus résument les changements détectés.'));
+ const details=$('#preview-details');details.replaceChildren();for(const detail of preview.details||[])details.append(changeCard(detail));if(!details.children.length)details.append(empty('Aucune différence de champ à afficher','Les valeurs sont déjà présentes dans les CSV. L’enregistrement validera leur suivi et les identifiants détectés.'));
  clearMessage('#preview-message');$('#apply-preview').disabled=state.stale;$('#preview-dialog').showModal();
 }
 function changeCard(detail){
@@ -165,34 +203,31 @@ function changeCard(detail){
 }
 async function applyPreview(){
  if(!state.preview||state.stale||state.busy)return;setBusy(true);clearMessage('#preview-message');const preview=state.preview;
- try{const result=await api('/api/apply',{method:'POST',body:{preview_id:preview.preview_id}});if(!result.applied)throw Error('Le serveur n’a pas confirmé l’enregistrement. Rechargez les données avant de réessayer.');state.queue=[];state.preview=null;$('#preview-dialog').close();$('#import-file').value='';$('#import-name').textContent='';await start();showMessage('#global-message',result.generated===false?'Les données ont été enregistrées. La préparation des fiches a échoué : '+(result.generation_error||'consultez le terminal local avant de publier.'):'Les données ont été enregistrées'+(result.generated?' et les fiches préparées':'')+'. Le site publié reste inchangé.',result.generated===false?'warning':'info')}
- catch(error){showMessage('#preview-message',error.message+(error.code==='preview_expired'?' Votre lot est conservé. Recalculez l’aperçu pour le vérifier à nouveau.':''),'error');if(error.code==='preview_expired'){$('#preview-retry').hidden=false;$('#preview-retry').onclick=()=>{if(state.busy)return;$('#preview-dialog').close();if(preview.kind==='import')previewImport();else previewOperations()}}if(error.status===409)$('#apply-preview').disabled=true}
+ try{const result=await api('/api/apply',{method:'POST',body:{preview_id:preview.preview_id}});if(!result.applied)throw Error('Le serveur n’a pas confirmé l’enregistrement. Rechargez les données avant de réessayer.');state.queue=[];state.preview=null;$('#preview-dialog').close();await start();showMessage('#global-message',result.generated===false?'Les données ont été enregistrées. La préparation des fiches a échoué : '+(result.generation_error||'consultez le terminal local avant de publier.'):'Les données ont été enregistrées'+(result.generated?' et les fiches préparées':'')+'. Le site publié reste inchangé.',result.generated===false?'warning':'info')}
+ catch(error){showMessage('#preview-message',error.message+(error.code==='preview_expired'?' Votre lot est conservé. Recalculez l’aperçu pour le vérifier à nouveau.':''),'error');if(error.code==='preview_expired'){$('#preview-retry').hidden=false;$('#preview-retry').onclick=()=>{if(state.busy)return;$('#preview-dialog').close();previewOperations()}}if(error.status===409)$('#apply-preview').disabled=true}
  finally{setBusy(false);updateQueue()}
 }
 async function refresh(){
  if(state.busy)return;if((state.queue.length||formDirty())&&!await confirmAction('Abandonner le brouillon et recharger ?','Le lot et les changements non ajoutés au lot seront retirés de cette page. Les fichiers enregistrés seront relus, sans rejouer les anciennes opérations.','Abandonner et recharger'))return;
  state.queue=[];state.preview=null;state.form=null;for(const dialog of document.querySelectorAll('dialog[open]'))dialog.close();clearMessage('#global-message');state.page=1;await start();
 }
-async function openImport(){
- if(state.busy)return;if(state.queue.length){showMessage('#global-message','Un lot est déjà en attente. Enregistrez-le ou annulez-le avant d’importer une version complète.','warning');openQueue();return}
- $('.file-menu').open=false;clearMessage('#import-message');$('#import-dialog').showModal();
-}
-async function previewImport(){
- const file=$('#import-file').files[0];if(!file||state.busy||state.stale)return;if(!/\.xlsx$/i.test(file.name)){showMessage('#import-message','Choisissez un classeur au format .xlsx.','error');return}if(file.size>20*1024*1024){showMessage('#import-message','Le classeur dépasse la limite de 20 Mo.','error');return}
- setBusy(true);showMessage('#import-message','Lecture du classeur et comparaison avec les données enregistrées…');try{const preview=await api('/api/import-preview?'+new URLSearchParams({filename:file.name}),{method:'POST',body:await file.arrayBuffer(),raw:true});$('#import-dialog').close();showPreview(preview,'import')}
- catch(error){showMessage('#import-message',error.message,'error')}
- finally{setBusy(false)}
+async function exportCSV(event){
+ event.preventDefault();if(state.busy)return;if(state.pendingFiles){showMessage('#global-message','Vérifiez puis enregistrez les changements de fichiers avant d’exporter les CSV.','warning');return}
+ try{const response=await fetch($('#export-csv').href,{cache:'no-store'});if(!response.ok){const result=await response.json();throw Error((result.error||'L’export n’a pas abouti.')+(result.code==='sync_required'?' Cliquez sur Actualiser pour relire les fichiers.':''))}const url=URL.createObjectURL(await response.blob()),link=el('a');link.href=url;link.download='clair-'+(state.mandate||'donnees')+'-csv.zip';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}catch(error){showMessage('#global-message',error.message,'error')}
 }
 let searchTimer;
 $('#search').addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>{state.page=1;loadRows()},220)});
+$('#export-csv').onclick=exportCSV;
+$('#mandate-select').onchange=event=>switchMandate(event.target.value);$('#mandate-new').onclick=openNewMandate;$('#mandate-form').onsubmit=createMandate;
+for(const id of ['mandate-person','mandate-office','mandate-start','mandate-end'])$('#'+id).oninput=proposeMandateNames;$('#mandate-id').oninput=()=>{customMandateId=true};$('#mandate-name').oninput=()=>{customMandateTitle=true};$('#mandate-dialog').addEventListener('cancel',event=>{if(state.busy)event.preventDefault()});
 $('#add-row').onclick=()=>openEditor(state.table);$('#refresh').onclick=refresh;$('#stale-reload').onclick=refresh;$('#edit-close').onclick=closeEditor;
 $('#edit-dialog').addEventListener('cancel',event=>{event.preventDefault();closeEditor()});$('#edit-form').onsubmit=stageForm;$('#form-fields').addEventListener('input',updateDirty);$('#field-search').oninput=filterFields;
 $('#fields-tab').onclick=()=>selectTab('fields');$('#relations-tab').onclick=()=>selectTab('relations');$('.edit-tabs').addEventListener('keydown',event=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(event.key)){event.preventDefault();const tab=event.key==='Home'?'fields':event.key==='End'?'relations':$('#fields-tab').getAttribute('aria-selected')==='true'?'relations':'fields';selectTab(tab);$('#'+tab+'-tab').focus()}});
-$('#delete-row').onclick=openDelete;$('#delete-confirm').onclick=stageDelete;$('#queue-open').onclick=openQueue;$('#clear-queue').onclick=clearQueue;$('#preview-open').onclick=previewOperations;$('#queue-preview').onclick=previewOperations;$('#apply-preview').onclick=applyPreview;
+$('#delete-row').onclick=openDelete;$('#delete-confirm').onclick=stageDelete;$('#queue-open').onclick=openQueue;$('#clear-queue').onclick=clearQueue;$('#preview-open').onclick=previewOperations;$('#files-preview').onclick=previewOperations;$('#queue-preview').onclick=previewOperations;$('#apply-preview').onclick=applyPreview;
 $('#confirm-cancel').onclick=()=>resolveConfirm(false);$('#confirm-continue').onclick=()=>resolveConfirm(true);$('#confirm-dialog').addEventListener('cancel',event=>{event.preventDefault();resolveConfirm(false)});
-$('#import-open').onclick=openImport;$('#import-preview').onclick=previewImport;$('#import-file').onchange=()=>{const file=$('#import-file').files[0];$('#import-name').textContent=file?file.name+' · '+(file.size/1024/1024).toFixed(1)+' Mo':'';$('#import-preview').disabled=!file||state.busy||state.stale;clearMessage('#import-message')};
-for(const node of document.querySelectorAll('[data-close]'))node.onclick=()=>{if(node.dataset.close==='preview-dialog'&&state.busy)return;$('#'+node.dataset.close).close()};
+
+for(const node of document.querySelectorAll('[data-close]'))node.onclick=()=>{if(['preview-dialog','mandate-dialog'].includes(node.dataset.close)&&state.busy)return;$('#'+node.dataset.close).close()};
 $('#preview-dialog').addEventListener('cancel',event=>{if(state.busy)event.preventDefault()});
-document.addEventListener('click',event=>{const menu=$('.file-menu');if(menu.open&&!menu.contains(event.target))menu.open=false});
+
 window.addEventListener('beforeunload',event=>{if(state.queue.length||formDirty()){event.preventDefault();event.returnValue=''}});
 start();

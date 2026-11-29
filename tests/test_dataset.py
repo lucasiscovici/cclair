@@ -3,12 +3,11 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
 import dataset as ds
 from prepare_data import SHEETS
-import openpyxl
 
 class DatasetTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup);self.root=Path(self.tmp.name)
-        (self.root/'config.json').write_text(json.dumps({'source':'data/source/programme.xlsx'}))
+        (self.root/'config.json').write_text(json.dumps({'title':'Test','example':False}))
         self.rows={
           'Mesures':[{'ID mesure':'M-001','Mesure':'Une mesure','Thématique':'Santé','Valeur cible':2},{'ID mesure':'M-002','Mesure':'Une autre mesure','Thématique':'Santé','Valeur cible':None}],
           'Sources':[{'ID source':'SRC-001','Titre':'Un document'},{'ID source':'SRC-002','Titre':'Second document'}],
@@ -17,13 +16,7 @@ class DatasetTests(unittest.TestCase):
           'Citations':[{'ID mesure':'M-001','ID source':'SRC-001','Citation exacte':'Une citation'}],
           'Méthode':[{'Rubrique':'A','Convention':'B'}],
           'Par thématique':[{'Thématique':'Santé','ID mesure':'M-001'}]}
-        self.excel(self.root/'data/source/programme.xlsx',self.rows);ds.sync(self.root)
-    def excel(self,path,data):
-        path.parent.mkdir(parents=True,exist_ok=True);w=openpyxl.Workbook();w.remove(w.active)
-        for name,rows in data.items():
-            s=w.create_sheet(name);fields=ds._fields(name,rows);s.append(fields)
-            for r in rows:s.append([r.get(k) for k in fields])
-        w.save(path)
+        ds._transaction(self.root,ds._csv_bytes(ds._normalize(self.rows)));ds.sync(self.root)
     def edit(self,ops,apply=True,**kwargs):return ds.apply_operations(ops,apply=apply,root=self.root,**kwargs)
     def test_csv_round_trip_and_noop(self):
         data=ds.read_csv(self.root)
@@ -69,18 +62,23 @@ class DatasetTests(unittest.TestCase):
         data=ds.read_csv(self.root);self.assertEqual(data['Preuves'],[]);self.assertEqual(len(data['Sources']),2)
     def test_revision_guard(self):
         with self.assertRaisesRegex(ValueError,'Révision périmée'):self.edit([],expected_revision='stale')
-    def test_excel_changed_and_csv_conflict(self):
-        rows=copy.deepcopy(self.rows);rows['Mesures'][0]['Mesure']='Titre Excel';self.excel(self.root/'data/source/programme.xlsx',rows)
-        p=self.root/'data/csv/mesures.csv';p.write_text(p.read_text().replace('Une autre mesure','Titre CSV'))
-        with self.assertRaisesRegex(ValueError,'Conflit'):ds.sync(self.root)
-    def test_excel_rename_without_fk_changes(self):
-        rows=copy.deepcopy(self.rows);rows['Mesures'][0]['ID mesure']='M-100';self.excel(self.root/'data/source/programme.xlsx',rows)
+    def test_csv_rename_without_fk_changes(self):
+        path=self.root/'data/csv/mesures.csv'
+        path.write_text(path.read_text().replace('M-001','M-100'))
         result=ds.sync(self.root);self.assertEqual(result['changes']['mesures']['renamed'],{'M-001':'M-100'})
         self.assertEqual(ds.read_csv(self.root)['Preuves'][0]['ID mesure'],'M-100')
-    def test_export_reimport_no_semantic_change(self):
-        path=self.root/'export.xlsx';ds.export_excel(path,root=self.root);before=ds.read_csv(self.root)
-        result=ds.import_excel(path,apply=True,root=self.root)
-        self.assertEqual(before,ds.read_csv(self.root));self.assertFalse(any(v['modified'] for v in result['changes'].values()))
+        self.assertEqual(ds.sync(self.root)['changes']['mesures']['renamed'],{})
+    def test_csv_only_state_and_missing_file(self):
+        state=json.loads((self.root/'data/input-state.json').read_text())
+        self.assertEqual(state['version'],2);self.assertNotIn('excelSha256',state)
+        (self.root/'data/csv/mesures.csv').unlink()
+        with self.assertRaisesRegex(ValueError,'CSV absent'):ds.sync(self.root)
+    def test_empty_table_keeps_optional_headers(self):
+        self.edit([{'action':'delete','table':'mesures','id':'M-001','cascade':True},{'action':'delete','table':'mesures','id':'M-002','cascade':True}])
+        self.assertEqual(ds.read_csv(self.root)['Mesures'],[])
+        self.assertIn('Valeur cible',ds.schema(self.root)['tables']['mesures']['fields'])
+        self.edit([{'action':'add','table':'mesures','row':{'ID mesure':'M-003','Mesure':'Nouvelle','Thématique':'Santé','Valeur cible':'3'}}])
+        self.assertEqual(ds.read_csv(self.root)['Mesures'][0]['Valeur cible'],'3')
     def test_unknown_column_fails(self):
         with self.assertRaisesRegex(ValueError,'colonnes inconnues'):self.edit([{'action':'update','table':'mesures','id':'M-001','changes':{'Verict':'Tenu'}}])
 
