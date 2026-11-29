@@ -1,5 +1,14 @@
 {
   "name": "cclerc",
+  "description": "Clair — Explorer les engagements, bilans et sources des mandats publics avec une recherche documentaire locale.",
+  "homepage": "https://lucasiscovici.github.io/cclerc/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lucasiscovici/cclerc.git"
+  },
+  "bugs": {
+    "url": "https://github.com/lucasiscovici/cclerc/issues"
+  },
   "private": true,
   "version": "1.0.0",
   "type": "module",
@@ -20,6 +29,11 @@
   },
   "devDependencies": {
     "esbuild": "0.28.2"
+  },
+  "overrides": {
+    "@huggingface/transformers": {
+      "sharp": "0.35.5"
+    }
   },
   "engines": {
     "node": ">=22"

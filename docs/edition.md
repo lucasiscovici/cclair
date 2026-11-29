@@ -4,22 +4,9 @@ L’éditeur ouvre une interface dans votre navigateur pour choisir un mandat, c
 
 ## Démarrer
 
-**Sur Mac**, avec Python 3.12 installé, ouvrir `ouvrir-editeur.command` depuis le dossier du projet. Le lanceur prépare `.venv`, installe les dépendances et ouvre le navigateur. Une connexion Internet est nécessaire pour la première installation.
+Suivre le [guide d’installation](installation.md) : **Docker Compose** pour lancer l’éditeur dans un conteneur, ou **Conda** pour travailler aussi sur le code et le site. Le guide donne les commandes de démarrage, d’arrêt et de démonstration.
 
-L’éditeur est prévu pour Mac et Linux. Le verrouillage utilise `fcntl` ; Windows natif n’est pas pris en charge. Pour démarrer manuellement :
-
-```sh
-pip install -r requirements.txt
-python scripts/editor_server.py
-```
-
-Garder le terminal ouvert pendant l’édition ; `Ctrl+C` arrête le serveur. Pour essayer sans modifier les données réelles :
-
-```sh
-python scripts/editor_server.py --demo
-```
-
-Ce mode utilise une copie temporaire ; ses modifications ne sont pas reportées dans le projet. Autres options : `--no-open` affiche l’adresse sans ouvrir le navigateur, `--root /chemin/vers/cclerc` choisit un checkout et `--port 8765` choisit le port local.
+Ouvrir ensuite <http://127.0.0.1:8765/editor/>. Le mode démo travaille sur une copie temporaire ; ses modifications ne sont pas reportées dans le dépôt. Pour une édition réelle, les changements enregistrés restent dans `mandats/` et seront proposés par PR.
 
 ## Choisir ou créer un mandat
 
@@ -52,4 +39,4 @@ Après une modification externe des CSV, l’éditeur affiche un aperçu des lig
 
 L’éditeur ne crée ni commit, ni push, ni PR. Examiner les changements locaux, exécuter les contrôles du projet et proposer une PR vers `main`. Deux approbations, `clair-validation` réussi et une branche à jour sont requis avant fusion par rebase. Le site est publié après fusion. Le propriétaire `lucasiscovici` dispose d’une exception manuelle dans GitHub ; une IA ne doit pas l’utiliser à sa place.
 
-GitHub Pages héberge le site de consultation. L’éditeur nécessite ce petit serveur Python local et ne s’exécute pas sur Pages. Il écoute uniquement sur votre ordinateur (`127.0.0.1`) ; il n’est pas destiné à être exposé sur Internet.
+GitHub Pages héberge le site de consultation. L’éditeur nécessite ce petit serveur Python local et ne s’exécute pas sur Pages. Le lancement natif écoute sur `127.0.0.1` ; Docker Compose publie également son port sur cette adresse locale. L’éditeur n’est pas destiné à être exposé sur Internet.

@@ -239,7 +239,7 @@ class EditorHandler(BaseHTTPRequestHandler):
     server_version='ClairEditor/1'
     def log_message(self,format,*args):pass
     def _secure(self,mutating=False):
-        if self.client_address[0]!='127.0.0.1':raise EditorError('Accès local uniquement.','forbidden',403)
+        if not self.server.container_binding and self.client_address[0]!='127.0.0.1':raise EditorError('Accès local uniquement.','forbidden',403)
         host=self.headers.get('Host','');port=self.server.server_address[1]
         if len(self.headers.get_all('Host',[]))!=1 or host not in {f'127.0.0.1:{port}',f'localhost:{port}'}:raise EditorError('Hôte non autorisé.','forbidden_host',403)
         origin=self.headers.get('Origin')
@@ -306,7 +306,8 @@ class EditorHandler(BaseHTTPRequestHandler):
         except Exception as error:self._error(error)
     def do_OPTIONS(self):self._json(403,{'error':'Les appels depuis un autre site ne sont pas autorisés.','code':'forbidden_origin'})
 
-def make_server(root=ROOT,port=0,demo=False,assets_root=None):
+def make_server(root=ROOT,port=0,demo=False,assets_root=None,host='127.0.0.1'):
+    if host not in ('127.0.0.1','0.0.0.0'):raise ValueError('Écoute autorisée : 127.0.0.1, ou 0.0.0.0 explicitement pour un conteneur.')
     root=Path(root).resolve();temporary=None
     if demo:
         temporary=tempfile.TemporaryDirectory(prefix='clair-demo-');stage=Path(temporary.name)
@@ -314,23 +315,22 @@ def make_server(root=ROOT,port=0,demo=False,assets_root=None):
         root=stage
     try:
         repository=EditorRepository(root,demo=demo,assets_root=assets_root)
-        server=EditorHTTPServer(('127.0.0.1',int(port)),EditorHandler);server.repository=repository;server.csrf_token=repository.token;server._demo_tmp=temporary
+        server=EditorHTTPServer((host,int(port)),EditorHandler);server.repository=repository;server.csrf_token=repository.token;server._demo_tmp=temporary;server.container_binding=host=='0.0.0.0'
         return server
     except Exception:
         if temporary:temporary.cleanup()
         raise
 
 def create_server(root=ROOT,host='127.0.0.1',port=0,demo=False,assets_root=None):
-    if host!='127.0.0.1':raise ValueError('L’éditeur accepte uniquement une écoute sur 127.0.0.1.')
-    return make_server(root,port=port,demo=demo,assets_root=assets_root)
+    return make_server(root,port=port,demo=demo,assets_root=assets_root,host=host)
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--root',type=Path,default=ROOT)
     parser.add_argument('--port',type=int,default=int(os.environ.get('PORT','8765')));parser.add_argument('--no-open',action='store_true');parser.add_argument('--demo',action='store_true')
-    # Local development runners pass these flags; the listener always stays on loopback.
-    parser.add_argument('--host',choices=['127.0.0.1'],default='127.0.0.1')
+    # Compose binds the host port to loopback while bridging to the container.
+    parser.add_argument('--host',choices=['127.0.0.1','0.0.0.0'],default='127.0.0.1',help='0.0.0.0 uniquement dans un conteneur dont le port hôte reste local')
     parser.add_argument('--strictPort',action='store_true',help=argparse.SUPPRESS)
-    args=parser.parse_args();server=make_server(args.root,port=args.port,demo=args.demo)
+    args=parser.parse_args();server=make_server(args.root,port=args.port,demo=args.demo,host=args.host)
     url=f'http://127.0.0.1:{server.server_address[1]}/editor/'
     print(('Éditeur de démonstration — copie isolée : ' if args.demo else 'Éditeur local : ')+url,flush=True)
     if not args.no_open:webbrowser.open(url)
