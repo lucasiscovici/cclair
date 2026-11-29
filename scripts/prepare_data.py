@@ -11,6 +11,7 @@ import json
 import re
 import shutil
 import tempfile
+import sys
 from datetime import date, datetime
 from html.parser import HTMLParser
 from pathlib import Path
@@ -18,6 +19,7 @@ from urllib.parse import urlparse
 import openpyxl
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT/'scripts') not in sys.path:sys.path.insert(0,str(ROOT/'scripts'))
 SHEETS = {
     'Mesures': ('mesures', ['ID mesure', 'Mesure', 'Thématique']),
     'Bilan': ('bilans', ['ID mesure', 'Verdict', 'Justification', 'Limites ou incertitudes']),
@@ -43,7 +45,7 @@ def write_json(path, obj):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(obj, ensure_ascii=False, indent=2, allow_nan=False)+'\n', encoding='utf-8')
 
-def read_workbook(path):
+def read_workbook(path,validate_links=True):
     values = openpyxl.load_workbook(path, data_only=True, read_only=True)
     formulas = openpyxl.load_workbook(path, data_only=False, read_only=True)
     result, warnings = {}, []
@@ -75,12 +77,12 @@ def read_workbook(path):
                         raise ValueError(f'{name}, ligne {rownum} : {field} invalide : {value!r}')
             if name=='Mesures' and not item.get('Mesure'):
                 raise ValueError(f'{name}, ligne {rownum} : intitulé absent')
-            if name=='Citations':
+            if name=='Citations' and not item.get('ID citation'):
                 item['ID citation']='C-'+digest(canonical(item))[:16]
             out.append(item)
         result[name]=sorted(out, key=lambda r:(str(r.get(required[0]) or ''),canonical(r)))
     values.close(); formulas.close()
-    validate(result)
+    if validate_links:validate(result)
     return result,warnings
 
 def validate(s):
@@ -145,10 +147,12 @@ def split_passages(text,limit=1000):
     return blocks
 
 def extract_documents(root,sources,warnings):
+    aliases=json.loads((root/'data/aliases.json').read_text()).get('Sources',{}) if (root/'data/aliases.json').exists() else {}
     documents=[]; manifest=[]
     for folder in sorted((root/'documents').glob('SRC-*')):
         if not folder.is_dir():continue
-        if folder.name not in sources:
+        source_id=aliases.get(folder.name,folder.name)
+        if source_id not in sources:
             warnings.append(f'Document ignoré : source supprimée {folder.name}')
             continue
         # Prefer curated transcription; don't index both the PDF and its transcription.
@@ -167,17 +171,21 @@ def extract_documents(root,sources,warnings):
                 pages=[(None,text)]
             if not any(text.strip() for _,text in pages):
                 raise ValueError(f'Aucun texte extractible dans {path.name} : fournir une transcription/OCR.')
-            manifest.append({'source_id':folder.name,'path':str(path.relative_to(root)),'sha256':sha})
+            manifest.append({'source_id':source_id,'path':str(path.relative_to(root)),'sha256':sha})
             for page,text in pages:
                 for i,part in enumerate(split_passages(text)):
                     documents.append({'id':'DOC-'+digest(f'{folder.name}:{sha}:{page}:{i}')[:16],
-                      'kind':'document','measureId':'','sourceId':folder.name,'title':sources[folder.name]['Titre'],
+                      'kind':'document','measureId':'','sourceId':source_id,'title':sources[source_id]['Titre'],
                       'text':part,'locator':f'{path.name}'+(f' · page {page}' if page else f' · passage {i+1}'),
-                      'url':source_link(sources[folder.name]) or '', 'theme':'','verdict':''})
+                      'url':source_link(sources[source_id]) or '', 'theme':'','verdict':''})
     return documents,manifest
 
 def generate(source,root):
-    s,warnings=read_workbook(source)
+    if (root/'data/csv/mesures.csv').exists():
+        from dataset import read_csv, _check_rows
+        s=read_csv(root);_check_rows(s);warnings=[]
+    else:s,warnings=read_workbook(source)
+    aliases=json.loads((root/'data/aliases.json').read_text()) if (root/'data/aliases.json').exists() else {}
     config=json.loads((root/'config.json').read_text())
     source_map={r['ID source']:r for r in s['Sources']}
     bilan={r['ID mesure']:r for r in s['Bilan']}
@@ -193,7 +201,7 @@ def generate(source,root):
           'locator':locator,'url':url or source_link(source_map.get(source_id,{})) or ''})
     for m in s['Mesures']:
         mid=m['ID mesure'];b=bilan.get(mid,{})
-        parts=[f'# {mid} — {md(m["Mesure"])}','> Fiche générée depuis l’Excel. Modifier le classeur, puis régénérer.', '## Engagement']
+        parts=[f'# {mid} — {md(m["Mesure"])}','> Fiche générée depuis les CSV. Modifier les données, puis régénérer.', '## Engagement']
         fields=['Thématique','Sous-thème','Nature','Public ou périmètre','Cible exprimée','Valeur cible','Unité','Échéance annoncée','Critère de réussite proposé','Réserve ou variante']
         text=[f'{k} : {m[k]}' for k in fields if m.get(k) is not None]
         parts.extend(f'**{md(k)} :** {md(m[k])}\n' for k in fields if m.get(k) is not None)
@@ -217,7 +225,7 @@ def generate(source,root):
             add('citation',cid,m,c['Citation exacte'] or '',sid,c.get('Emplacement') or '',c.get('URL de la capture') or '')
         generated[f'content/mesures/{mid}.md']='\n\n'.join(parts)+'\n'
     for sid,src in source_map.items():
-        parts=[f'# {sid} — {md(src["Titre"])}','> Notice générée depuis l’Excel.']
+        parts=[f'# {sid} — {md(src["Titre"])}','> Notice générée depuis les CSV.']
         parts.extend(f'**{md(k)} :** {md(v)}\n' for k,v in src.items() if k not in ('ID source','Titre') and v is not None)
         ids=sorted({r['ID mesure'] for rows in [s['Citations'],s['Preuves']] for r in rows if r['ID source']==sid})
         parts.extend(['## Mesures reliées', '\n'.join(f'- [{mid}](../mesures/{mid}.md)' for mid in ids) or 'Aucune mesure reliée.'])
@@ -235,14 +243,14 @@ def generate(source,root):
         generated[f'data/normalized/{slug}.json']=json.dumps(s[name],ensure_ascii=False,indent=2)+'\n'
     generated['data/normalized/chunks.json']=json.dumps(chunks,ensure_ascii=False,indent=2)+'\n'
     config_source={k:v for k,v in config.items() if k!='embedding'}
-    version=digest(canonical({'sheets':s,'documents':doc_manifest,'config':config_source,'chunks':chunks}))
+    version=digest(canonical({'sheets':s,'documents':doc_manifest,'config':config_source,'chunks':chunks,'aliases':aliases}))
     report={'schemaVersion':1,'corpusVersion':version,'sourceFile':'data/source/programme.xlsx',
-      'sourceSha256':hashlib.sha256(source.read_bytes()).hexdigest(),'example':bool(config['example']),
+      'sourceSha256':digest(canonical(s)),'example':bool(config['example']),
       'counts':{slug:len(s[name]) for name,(slug,_) in SHEETS.items()},'chunks':len(chunks),
       'documents':doc_manifest,'warnings':warnings}
     generated['data/normalized/manifest.json']=json.dumps(report,ensure_ascii=False,indent=2)+'\n'
     # Site compatibility projection, not a second manually maintained source.
-    generated['data/normalized/site.json']=json.dumps({'name':source.name,'corpusVersion':version,'example':bool(config['example']),'sheets':s},ensure_ascii=False,separators=(',',':'))+'\n'
+    generated['data/normalized/site.json']=json.dumps({'name':source.name,'corpusVersion':version,'example':bool(config['example']),'aliases':aliases,'sheets':s},ensure_ascii=False,separators=(',',':'))+'\n'
     return generated,report
 
 def apply_generated(root,files):
@@ -263,6 +271,9 @@ def apply_generated(root,files):
 def main():
     ap=argparse.ArgumentParser();ap.add_argument('--check',action='store_true');args=ap.parse_args()
     cfg=json.loads((ROOT/'config.json').read_text());source=ROOT/cfg['source']
+    if not args.check:
+        from dataset import sync
+        sync(ROOT)
     files,report=generate(source,ROOT)  # all validation happens before any output is changed
     existing={str(p.relative_to(ROOT)) for top in ['data/normalized','content/mesures','content/sources'] for p in (ROOT/top).rglob('*') if p.is_file()}
     if args.check:

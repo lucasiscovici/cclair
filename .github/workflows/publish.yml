@@ -4,20 +4,18 @@ on:
     branches: [main]
     paths:
       - 'data/source/**'
+      - 'data/csv/**'
+      - 'data/aliases.json'
+      - 'data/input-state.json'
       - 'documents/**'
       - 'scripts/**'
       - 'web/**'
       - 'tests/**'
       - 'config.json'
       - 'package*.json'
-      - 'requirements.txt'
+      - 'requirements*.txt'
       - '.github/workflows/**'
   workflow_dispatch:
-    inputs:
-      semantic:
-        description: 'Préparer aussi les embeddings (optionnel, plus long)'
-        type: boolean
-        default: false
 permissions:
   contents: write
 concurrency:
@@ -35,32 +33,25 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements.txt -r requirements-mcp.txt
       - run: npm ci --no-audit --no-fund --onnxruntime-node-install-cuda=skip
       - name: Restaurer les embeddings inchangés
-        if: inputs.semantic || vars.SEMANTIC_SEARCH == 'true'
         uses: actions/cache@v4
         with:
           path: .cache
           key: embeddings-v1-${{ runner.os }}-${{ hashFiles('config.json', 'package-lock.json') }}-${{ github.sha }}
           restore-keys: |
             embeddings-v1-${{ runner.os }}-${{ hashFiles('config.json', 'package-lock.json') }}-
+      - run: python scripts/data_cli.py sync
       - run: npm run prepare:data
       - run: npm test
-      - name: Construire le site et la recherche
-        env:
-          SEMANTIC: ${{ inputs.semantic || vars.SEMANTIC_SEARCH == 'true' }}
-        run: |
-          if [ "$SEMANTIC" = "true" ]; then
-            npm run build:semantic
-          else
-            npm run build
-          fi
+      - name: Construire la recherche hybride
+        run: npm run build
       - name: Enregistrer uniquement les changements de fiches
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add data/normalized content
+          git add data/csv data/aliases.json data/input-state.json data/normalized content
           if ! git diff --cached --quiet; then
             git commit -m 'Actualiser les fiches depuis l’Excel'
             git push

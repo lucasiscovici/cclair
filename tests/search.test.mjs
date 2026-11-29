@@ -30,3 +30,17 @@ test('Rebuilt index excludes deleted records and includes modifications',()=>{
  assert.equal(retrieve(current,'chocolat').length,0);
  assert.equal(retrieve(current,'pistache')[0].id,'keep');
 });
+test('Context strictly scopes all three search modes, including empty selections',()=>{
+ const items=[{...chunks[0],id:'a',measureId:'M-1',title:'école',text:'école'},{...chunks[0],id:'b',measureId:'M-2',title:'école',text:'école'}];
+ const idx=createIndex(items,[[1,0,0],[1,0,0]],3);
+ for(const mode of ['fulltext','vector','hybrid']){
+   const hits=retrieve(idx,'école',{mode,vector:[1,0,0],measureIds:['M-2']});
+   assert.ok(hits.length);assert.ok(hits.every(h=>h.document.measureId==='M-2'));
+   assert.equal(retrieve(idx,'école',{mode,vector:[1,0,0],measureIds:[]}).length,0);
+ }
+});
+test('A source document is included only in the context of linked measures',()=>{
+ const items=[{...chunks[0],id:'link',sourceId:'SRC-1',measureId:'M-1',text:'rapport'},{...chunks[0],id:'doc',sourceId:'SRC-1',measureId:'',text:'rapport'}];
+ assert.ok(retrieve(createIndex(items),'rapport',{measureIds:['M-1']}).some(h=>h.id==='doc'));
+ assert.equal(retrieve(createIndex(items),'rapport',{measureIds:['M-2']}).length,0);
+});
