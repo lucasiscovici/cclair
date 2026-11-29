@@ -91,7 +91,11 @@ Le script `scripts/export_cached.py` vérifie les données et le code d’export
 
 Le chatbot affiche son contexte : toute la sélection, les filtres actifs ou la mesure ouverte. Chaque fiche propose une question prête à l’emploi. Le bouton de retour aux filtres retire le contexte épinglé d’une mesure.
 
+Les réponses apparaissent progressivement avec `promptStreaming()` lorsque Chrome le propose. **Nouvelle discussion** ouvre un échange distinct ; le menu **Historique** retrouve jusqu’à 10 discussions de 8 échanges chacune dans la session de cet onglet (`sessionStorage`, y compris après rechargement). Les passages cités et le contexte restent associés à chaque réponse. Cet historique n’est pas synchronisé sur un serveur. Le champ de saisie se vide après une réponse réussie ; un nouveau brouillon saisi entre-temps est conservé. Changer de discussion ou de contexte arrête la réponse en cours.
+
 Les filtres acceptent plusieurs valeurs : **OU dans une même famille, ET entre familles**. Par exemple Santé OU Handicap, combiné avec Tenu OU Partiellement tenu. La recherche limite ses candidats au périmètre avant de classer les passages. Elle n’élargit pas silencieusement une sélection vide.
+
+Chaque liste de filtres propose une recherche de modalités, insensible aux accents. Chercher une autre modalité conserve les cases déjà cochées.
 
 Trois modes :
 
@@ -106,6 +110,8 @@ Le modèle d’embeddings `Xenova/multilingual-e5-small`, quantifié et figé à
 La génération utilise Gemini Nano via la Prompt API de Chrome, selon la disponibilité matérielle et navigateur. La recherche fonctionne aussi sans génération. Les synthèses doivent être vérifiées dans les passages cités ; les verdicts, preuves et réserves restent ceux du fichier fourni. Les décomptes globaux sont calculés sur la sélection complète, jamais extrapolés depuis les seuls passages retrouvés.
 
 L’import Excel dans le site permet une prévisualisation **locale**. Il ne publie pas de données et désactive le chatbot partagé pour éviter une réponse fondée sur un autre corpus.
+
+Voir les [prérequis des navigateurs, les modes de secours et les coûts](docs/compatibilite.md).
 
 ## Donner accès à une IA
 
