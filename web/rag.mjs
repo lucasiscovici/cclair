@@ -63,7 +63,7 @@ function published(){return Boolean(window.clairCorpusVersion)&&(!manifest||wind
 function context(){return window.clairContext||{measureIds:[],label:'Chargement des données',count:0,counts:{}}}
 function ready(){
  const valid=published(),busy=Boolean(activeRequest);$('#ask-search').disabled=busy||!valid;$('#ask-mode').disabled=busy;$('#ask-question').disabled=false;$('#ask-generate').disabled=busy||!valid||!retry;$('#ask-generate').hidden=!retry;$('#ask-stop').hidden=!busy;
- if(!valid){status.dataset.gate='true';status.textContent=window.clairCorpusVersion===undefined?'Chargement des données…':window.clairCorpusVersion?'La recherche et les données ont changé. Rechargez la page.':'Cet import reste sur votre appareil. Publiez cette version dans GitHub pour l’interroger avec l’assistant partagé.'}
+ if(!valid){status.dataset.gate='true';status.textContent=window.clairCorpusVersion===undefined?'Chargement des données…':window.clairCorpusVersion?'La recherche et les données ont changé. Rechargez la page.':'Les données de recherche sont indisponibles. Rechargez la page.'}
  else if(status.dataset.gate){delete status.dataset.gate;status.textContent='Les filtres et la mesure ouverte définissent le périmètre de recherche.'}
 }
 function scopeLabel(turn){return 'Contexte de cette réponse : '+turn.context.label+(window.clairCorpusVersion&&turn.corpusVersion!==window.clairCorpusVersion?' · ancienne version des données':'')}
