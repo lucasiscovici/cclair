@@ -1,5 +1,11 @@
 {
-  "title": "Clair — Explorer les mandats",
+  "title": "Clair — Comprendre les engagements publics",
+  "showCountries": false,
+  "description": "Explorer les engagements, bilans, preuves et sources des mandats publics.",
+  "repository": {
+    "url": "https://github.com/lucasiscovici/cclair",
+    "ref": "main"
+  },
   "embedding": {
     "model": "Xenova/multilingual-e5-small",
     "revision": "761b726dd34fb83930e26aab4e9ac3899aa1fa78",

@@ -19,6 +19,6 @@ Le compte propriétaire conserve une exception manuelle de fusion. Sa protection
 
 ## Signaler un problème
 
-Pour un bug d’affichage, une erreur documentaire ou une suggestion, utiliser les [formulaires d’issue](https://github.com/lucasiscovici/cclerc/issues/new/choose).
+Pour un bug d’affichage, une erreur documentaire ou une suggestion, utiliser les [formulaires d’issue](https://github.com/lucasiscovici/cclair/issues/new/choose).
 
 Pour une vulnérabilité exploitable ou une exposition de secret, privilégier le signalement privé **« Report a vulnerability »** dans l’onglet Security lorsqu’il est disponible. S’il ne l’est pas, ouvrir une issue demandant un canal privé, sans publier de secret, de données personnelles ni de détail d’exploitation. Le mainteneur pourra convenir d’un canal avant l’envoi des éléments sensibles. Aucun délai de prise en charge contractuel n’est annoncé.

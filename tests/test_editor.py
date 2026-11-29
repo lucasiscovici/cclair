@@ -206,7 +206,7 @@ class MultiMandateHTTPTests(unittest.TestCase):
     close_server=EditorHTTPTests.close_server
     protected_files=EditorHTTPTests.protected_files
 
-    def metadata(self,id):return {'id':id,'title':id.title(),'person':'Personne '+id,'office':'Mairie','territory':'Ville de test','startYear':2020,'endYear':2026,'assessmentDate':'','description':''}
+    def metadata(self,id):return {'id':id,'country':'france','type':'presidentiel' if id=='mandat-a' else 'municipal','title':id.title(),'person':'Personne '+id,'office':'Mairie','territory':'Ville de test','startYear':2020,'endYear':2026,'assessmentDate':'','description':''}
 
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup);self.root=Path(self.temp.name)
@@ -219,6 +219,8 @@ class MultiMandateHTTPTests(unittest.TestCase):
 
     def test_catalog_and_explicit_selection(self):
         catalog=self.ok('GET','/api/mandats');self.assertEqual(len(catalog['mandats']),2);self.assertEqual(catalog['defaultMandat'],'mandat-a')
+        self.assertEqual([item['type'] for item in catalog['mandats']],['presidentiel','municipal'])
+        self.assertEqual(catalog['countries'],[{'id':'france','label':'France','code':'FR'}]);self.assertEqual(catalog['defaultCountry'],'france')
         status,result=self.request('GET','/api/state',scoped=False);self.assertEqual(status,400,result);self.assertEqual(result['code'],'mandat_required')
         for value in ('../mandat-a','mandat-inconnu','/tmp','mandat-a/../../'):
             status,_=self.request('GET','/api/state?'+urllib.parse.urlencode({'mandat':value}));self.assertEqual(status,400)
@@ -236,13 +238,37 @@ class MultiMandateHTTPTests(unittest.TestCase):
 
     def test_create_empty_mandate_then_add_first_measure_keeps_all_headers(self):
         payload={**self.metadata('mandat-nouveau'),'endYear':None,'description':'Un nouveau périmètre'}
-        created=self.ok('POST','/api/mandats',payload);self.assertTrue(created['created']);self.assertEqual(created['mandat']['id'],'mandat-nouveau')
+        created=self.ok('POST','/api/mandats',payload);self.assertTrue(created['created']);self.assertEqual(created['mandat']['id'],'mandat-nouveau');self.assertEqual(created['mandat']['type'],'municipal');self.assertEqual(created['mandat']['country'],'france')
+        self.assertTrue((self.root/'mandats/france/municipaux/mandat-nouveau/data/csv/mesures.csv').is_file())
         self.mandate='mandat-nouveau';state=self.state();self.assertEqual(len(state['tables']),7);self.assertTrue(all(t['count']==0 for t in state['tables'].values()))
         self.assertIn('Sous-thème',state['tables']['mesures']['fields']);self.assertEqual(state['tables']['mesures']['suggested_id'],'M-001')
         self.apply(self.preview([{'action':'add','table':'mesures','row':{'ID mesure':'M-001','Mesure':'Première mesure','Thématique':'Habitat','Sous-thème':'Logement'}}]))
         self.assertEqual(self.rows()['rows'][0]['Sous-thème'],'Logement');self.assertIn('URL originale',self.state()['tables']['sources']['fields'])
         self.mandate='mandat-a';self.assertEqual(self.rows()['total'],2)
         status,_=self.request('POST','/api/mandats',payload);self.assertEqual(status,400)
+
+    def test_reclassification_resolves_new_folder_and_invalidates_old_preview(self):
+        preview=self.preview(self.update('M-001','Ancien aperçu'))
+        source=mandates.resolve(self.root,'mandat-a');old_service=self.server.repository.service('mandat-a')
+        catalogue=mandates.catalog(self.root);catalogue['mandats'][0]['type']='autre'
+        destination=self.root/mandates.bundle_relative_path(catalogue['mandats'][0]);destination.parent.mkdir(parents=True,exist_ok=True);source.rename(destination)
+        (self.root/'mandats/index.json').write_text(json.dumps(catalogue))
+        self.assertEqual(self.state()['tables']['mesures']['count'],2)
+        self.assertNotEqual(self.server.repository.service('mandat-a'),old_service)
+        self.assertEqual(self.server.repository.service('mandat-a').root,destination)
+        status,result=self.request('POST','/api/apply',{'preview_id':preview['preview_id']})
+        self.assertEqual(status,409);self.assertEqual(result['code'],'preview_expired')
+
+    def test_legacy_catalogue_is_preserved_in_demo(self):
+        bundle=mandates.resolve(self.root,'mandat-a');flat=self.root/'mandats/mandat-a';bundle.rename(flat)
+        index=mandates.catalog(self.root);del index['mandats'][0]['type'];del index['mandats'][0]['country'];(self.root/'mandats/index.json').write_text(json.dumps(index))
+        original=self.protected_files();demo=editor_server.make_server(self.root,port=0,demo=True,assets_root=self.assets)
+        try:
+            self.assertEqual(demo.repository.service('mandat-a').root,demo.repository.root/'mandats/mandat-a')
+            self.assertNotIn('type',demo.repository.catalog()['mandats'][0])
+            self.assertEqual(demo.repository.service('mandat-a').state()['tables']['mesures']['count'],2)
+            self.assertEqual(original,self.protected_files())
+        finally:demo.server_close()
 
     def test_metadata_changes_invalidate_only_the_corresponding_mandate(self):
         a=self.preview(self.update('M-001','Aperçu A'));self.mandate='mandat-b';b=self.preview(self.update('M-001','Aperçu B'))
@@ -296,6 +322,8 @@ class MultiMandateHTTPTests(unittest.TestCase):
             for id in ('mandat-a','mandat-b'):
                 self.mandate=id;self.apply(self.preview(self.update('M-001','Modification démo '+id)))
                 self.assertEqual((demo.repository.service(id).root/'documents/note.txt').read_text(),'Document propre à '+id)
+                expected=demo.repository.root/mandates.bundle_relative_path(self.metadata(id))
+                self.assertEqual(demo.repository.service(id).root,expected)
             self.ok('POST','/api/mandats',self.metadata('mandat-demo'));self.assertEqual(len(self.ok('GET','/api/mandats')['mandats']),3)
             self.assertEqual(original,self.protected_files())
         finally:self.port,self.token,self.origin=port,token,origin;demo.shutdown();demo.server_close();thread.join(timeout=3)

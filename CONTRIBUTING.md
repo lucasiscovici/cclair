@@ -1,6 +1,6 @@
 # Contribuer à Clair
 
-Une correction de données, un problème reproductible ou une amélioration précise peut être proposé depuis [les issues](https://github.com/lucasiscovici/cclerc/issues/new/choose). Pour une correction, indiquer le mandat, les identifiants concernés et une source vérifiable. Les modifications du dépôt passent par une branche et une pull request vers `main`.
+Une correction de données, un problème reproductible ou une amélioration précise peut être proposé depuis [les issues](https://github.com/lucasiscovici/cclair/issues/new/choose). Pour une correction, indiquer le mandat, les identifiants concernés et une source vérifiable. Les modifications du dépôt passent par une branche et une pull request vers `main`.
 
 ## Préparer son environnement
 
@@ -24,7 +24,7 @@ Commencer par `python scripts/data_cli.py list`, puis choisir le mandat concern�
 
 Lancer `python scripts/editor_server.py`, choisir le mandat, modifier les lignes, prévisualiser le lot puis appliquer. Pour découvrir l’interface ou faire des essais, utiliser **`python scripts/editor_server.py --demo`** : cette copie temporaire ne modifie pas les données du dépôt. Le [guide de l’éditeur](docs/edition.md) détaille les relations, suppressions et exports.
 
-Les sept CSV de `mandats/<id>/data/csv/` sont la référence. En édition directe, conserver l’UTF-8, le séparateur `;`, les guillemets CSV et les colonnes du schéma courant :
+Les sept CSV de `mandats/<pays>/<type-de-mandat>/<id>/data/csv/` sont la référence. Le catalogue précise le pays et le type ; par exemple, le corpus initial est dans `mandats/france/presidentiels/emmanuel-macron-2017-2022/`. En édition directe, conserver l’UTF-8, le séparateur `;`, les guillemets CSV et les colonnes du schéma courant :
 
 ```sh
 python scripts/data_cli.py --mandat ID_DU_MANDAT schema

@@ -29,7 +29,8 @@ MAX_PREVIEWS=20
 STATIC={'/editor/':('index.html','text/html; charset=utf-8'),
         '/editor/index.html':('index.html','text/html; charset=utf-8'),
         '/editor/editor.js':('editor.js','text/javascript; charset=utf-8'),
-        '/editor/editor.css':('editor.css','text/css; charset=utf-8')}
+        '/editor/editor.css':('editor.css','text/css; charset=utf-8'),
+        '/editor/favicon.svg':('favicon.svg','image/svg+xml')}
 
 class EditorError(ValueError):
     def __init__(self,message,code='invalid_request',status=400):
@@ -196,8 +197,8 @@ class EditorRepository:
         self.token=secrets.token_urlsafe(32);self.services={};self._mutex=threading.RLock()
 
     def catalog(self):
-        if (self.root/'mandats/index.json').is_file():result=mandates.catalog(self.root)
-        else:result={'version':1,'defaultMandat':None,'mandats':[],'legacy':(self.root/'data/csv').is_dir()}
+        result=mandates.catalog(self.root)
+        if not (self.root/'mandats/index.json').is_file():result['legacy']=(self.root/'data/csv').is_dir()
         return {**result,'token':self.token,'demo':self.demo}
 
     def service(self,mandate_id=None):
@@ -209,7 +210,7 @@ class EditorRepository:
                 if mandate_id:raise EditorError('Mandat introuvable dans ce dossier.','unknown_mandat',404)
                 bundle=self.root
             key=mandate_id or ''
-            if key not in self.services:self.services[key]=EditorService(bundle,self.demo,self.assets_root,self.token,mandate_id)
+            if key not in self.services or self.services[key].root!=bundle:self.services[key]=EditorService(bundle,self.demo,self.assets_root,self.token,mandate_id)
             return self.services[key]
 
     def create(self,metadata):
@@ -225,7 +226,7 @@ def _copy_repository(root,target):
         return
     catalog=mandates.catalog(root);(target/'mandats').mkdir(parents=True)
     for metadata in catalog['mandats']:
-        source=mandates.resolve(root,metadata['id']);destination=target/'mandats'/metadata['id'];destination.mkdir()
+        source=mandates.resolve(root,metadata['id']);destination=target/source.relative_to(root);destination.mkdir(parents=True)
         with dataset._lock(source):_copy_inputs(source,destination,documents=True)
     (target/'mandats/index.json').write_text(json.dumps(catalog,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
 

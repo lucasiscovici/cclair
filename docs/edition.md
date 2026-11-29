@@ -10,9 +10,9 @@ Ouvrir ensuite <http://127.0.0.1:8765/editor/>. Le mode démo travaille sur une 
 
 ## Choisir ou créer un mandat
 
-Le sélecteur indique le mandat, sa fonction, son territoire, sa période et sa date de bilan. Les tables affichées, les éléments liés et les exports appartiennent uniquement à cette sélection. Une mesure `M-001` peut exister ailleurs sans être la même mesure.
+Le sélecteur indique le pays, le mandat, son type (présidentiel, municipal ou autre), sa fonction, son territoire, sa période et sa date de bilan. La France est actuellement le seul pays du catalogue. Les tables affichées, les éléments liés et les exports appartiennent uniquement à cette sélection. Une mesure `M-001` peut exister ailleurs sans être la même mesure.
 
-**Nouveau mandat** crée une entrée de catalogue et sept tables vides. Renseigner la personne, la fonction, le territoire et les dates ; vérifier l’identifiant proposé, modifiable avant création. Les données des autres mandats ne sont pas recopiées. En présence d’un lot de modifications en attente, changer de mandat ou en créer un exige son abandon explicite : aucun brouillon n’est transféré à un autre mandat.
+**Nouveau mandat** crée une entrée de catalogue et sept tables vides. Choisir le pays et le type, puis renseigner la personne ou l’équipe concernée, la fonction, le territoire et les dates ; vérifier l’identifiant proposé, modifiable avant création. Le territoire précise la zone concernée, par exemple une commune, et ne remplace pas le pays. La fonction reste libre. Le mandat français est rangé dans `presidentiels/`, `municipaux/` ou `autres/` sous `mandats/france/`. Les données des autres mandats ne sont pas recopiées. En présence d’un lot de modifications en attente, changer de mandat ou en créer un exige son abandon explicite : aucun brouillon n’est transféré à un autre mandat.
 
 ## Modifier une ligne
 
@@ -31,7 +31,7 @@ Si seul l’identifiant change et que la correspondance avec une ancienne ligne 
 
 L’export ZIP contient les sept CSV **enregistrés** du mandat sélectionné. Les brouillons non appliqués ne sont pas inclus. Le nom de l’archive rappelle le mandat ; le format est UTF-8 avec séparateur point-virgule. Les guillemets CSV standards conservent les retours à la ligne des citations.
 
-Les CSV sont la seule référence. On peut aussi les modifier directement dans `mandats/<id>/data/csv/`, puis lancer `python scripts/data_cli.py --mandat ID sync` et `npm run prepare:data` pour vérifier les relations et préparer les fiches.
+Les CSV sont la seule référence. On peut aussi les modifier directement dans `mandats/<pays>/<groupe>/<id>/data/csv/`, puis lancer `python scripts/data_cli.py --mandat ID sync` et `npm run prepare:data` pour vérifier les relations et préparer les fiches.
 
 Après une modification externe des CSV, l’éditeur affiche un aperçu des lignes et références rapprochées, sans écrire dans les fichiers. Cliquer sur **Vérifier les changements de fichiers**, examiner l’aperçu, puis choisir **Enregistrer dans les fichiers** pour valider les changements et réparer les références. Si un lot d’édition est déjà en attente, son aperçu inclut aussi ces changements externes. L’export ZIP reste bloqué jusqu’à leur validation pour éviter de télécharger des tables incohérentes.
 

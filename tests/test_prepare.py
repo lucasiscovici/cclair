@@ -82,6 +82,8 @@ class ConversionTests(unittest.TestCase):
         self.assertEqual(report['mandateId'],'emmanuel-macron-2017-2022')
         site=json.loads(files['data/normalized/site.json'])
         self.assertEqual(site['mandateId'],report['mandateId'])
+        self.assertEqual(report['mandate']['country'],'france');self.assertEqual(site['mandate']['country'],'france')
+        self.assertEqual(report['mandate']['type'],'presidentiel');self.assertEqual(site['mandate']['type'],'presidentiel')
         self.assertEqual(len(report['sourceFiles']),7)
         self.assertNotIn('sourceFile',report)
 

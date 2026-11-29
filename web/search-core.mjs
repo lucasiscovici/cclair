@@ -5,7 +5,7 @@ export function createIndex(chunks, vectors=null, dimensions=384) {
   const db=create({schema:vectors?{...schema,embedding:`vector[${dimensions}]`}:schema,language:'french'});
   const sourceMeasures=new Map();
   for(const c of chunks)if(c.sourceId&&c.measureId){if(!sourceMeasures.has(c.sourceId))sourceMeasures.set(c.sourceId,new Set());sourceMeasures.get(c.sourceId).add(c.measureId)}
-  insertMultiple(db,chunks.map((c,i)=>({...c,scopeKeys:c.measureId?[c.measureId]:[...(sourceMeasures.get(c.sourceId)||[])],...(vectors?{embedding:vectors[i]}:{})})));
+  insertMultiple(db,chunks.map((c,i)=>({...c,scopeKeys:Array.isArray(c.scopeKeys)?c.scopeKeys:c.measureId?[c.measureId]:[...(sourceMeasures.get(c.sourceId)||[])],...(vectors?{embedding:vectors[i]}:{})})));
   return db;
 }
 export function restoreIndex(snapshot, semantic=false, dimensions=384) {
