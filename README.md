@@ -28,6 +28,10 @@ Conserver les identifiants reste préférable. Changer l’identifiant **et** le
 
 ## Ajouter, modifier et supprimer facilement
 
+**Avec une interface :** ouvrir `ouvrir-editeur.command` sur Mac, ou lancer `python scripts/editor_server.py` après installation des dépendances. L’éditeur s’ouvre dans le navigateur : recherche dans les tables, formulaires, éléments liés, brouillon de modifications, prévisualisation et enregistrement. Il écrit les CSV locaux et prépare les fiches, sans publier sur GitHub. Un mode `--demo` permet de l’essayer sur une copie temporaire. Voir [le guide complet](docs/edition.md).
+
+**Avec les scripts :**
+
 Installer Python 3.12 et les dépendances, puis consulter le schéma ou une ligne :
 
 ```sh
@@ -109,7 +113,7 @@ Le modèle d’embeddings `Xenova/multilingual-e5-small`, quantifié et figé à
 
 La génération utilise Gemini Nano via la Prompt API de Chrome, selon la disponibilité matérielle et navigateur. La recherche fonctionne aussi sans génération. Les synthèses doivent être vérifiées dans les passages cités ; les verdicts, preuves et réserves restent ceux du fichier fourni. Les décomptes globaux sont calculés sur la sélection complète, jamais extrapolés depuis les seuls passages retrouvés.
 
-Le site consulte uniquement la version publiée des données. Il ne propose pas d’import Excel local ; un lien discret en bas de page permet de télécharger le classeur courant. Les modifications passent par les CSV, les scripts et le MCP décrits plus haut. Une application web d’édition séparée reste à construire.
+Le site consulte uniquement la version publiée des données. Il ne propose pas d’import Excel local ; un lien discret en bas de page permet de télécharger le classeur courant. Les modifications passent par les CSV, les scripts et le MCP décrits plus haut. L’éditeur local séparé permet de modifier ces données avec des formulaires ; voir [le guide de l’éditeur](docs/edition.md).
 
 Voir les [prérequis des navigateurs, les modes de secours et les coûts](docs/compatibilite.md).
 
