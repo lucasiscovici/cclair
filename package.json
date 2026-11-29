@@ -4,6 +4,8 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
+    "editor": "python scripts/editor_server.py",
+    "dev": "python scripts/editor_server.py --demo --no-open",
     "prepare:data": "python scripts/prepare_data.py",
     "test": "python -m unittest discover -s tests -v && node --test tests/*.test.mjs",
     "build": "node scripts/build.mjs",
