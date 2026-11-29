@@ -10,8 +10,15 @@ prepare=importlib.util.module_from_spec(spec);spec.loader.exec_module(prepare)
 
 class ConversionTests(unittest.TestCase):
     @classmethod
-    def setUpClass(cls):cls.data,_=prepare.read_workbook(prepare.ROOT/'data/source/programme.xlsx')
-    def test_relations(self):prepare.validate(self.data)
+    def setUpClass(cls):
+        cls.data={
+          'Mesures':[{'ID mesure':'M-001','Mesure':'Une mesure','Thématique':'Santé'}, {'ID mesure':'M-002','Mesure':'Autre mesure','Thématique':'École'}],
+          'Sources':[{'ID source':'SRC-001','Titre':'Un document'}],
+          'Preuves':[{'ID preuve':'P-001','ID mesure':'M-001','ID source':'SRC-001','Fait établi':'Un constat'}, {'ID preuve':'P-002','ID mesure':'M-002','ID source':'SRC-001','Fait établi':'Autre constat'}],
+          'Bilan':[{'ID mesure':'M-001','Preuves retenues':'P-001'}],
+          'Citations':[],'Par thématique':[]}
+    def test_relations(self):
+        actual,_=prepare.read_workbook(prepare.ROOT/'data/source/programme.xlsx');prepare.validate(actual)
     def test_duplicate_fails(self):
         data=copy.deepcopy(self.data);data['Mesures'].append(copy.deepcopy(data['Mesures'][0]))
         with self.assertRaisesRegex(ValueError,'double'):prepare.validate(data)

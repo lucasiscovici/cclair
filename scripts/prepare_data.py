@@ -235,7 +235,7 @@ def generate(source,root):
         generated[f'data/normalized/{slug}.json']=json.dumps(s[name],ensure_ascii=False,indent=2)+'\n'
     generated['data/normalized/chunks.json']=json.dumps(chunks,ensure_ascii=False,indent=2)+'\n'
     config_source={k:v for k,v in config.items() if k!='embedding'}
-    version=digest(canonical({'sheets':s,'documents':doc_manifest,'config':config_source}))
+    version=digest(canonical({'sheets':s,'documents':doc_manifest,'config':config_source,'chunks':chunks}))
     report={'schemaVersion':1,'corpusVersion':version,'sourceFile':'data/source/programme.xlsx',
       'sourceSha256':hashlib.sha256(source.read_bytes()).hexdigest(),'example':bool(config['example']),
       'counts':{slug:len(s[name]) for name,(slug,_) in SHEETS.items()},'chunks':len(chunks),

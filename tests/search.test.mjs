@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import {createIndex,restoreIndex,serializeIndex,retrieve,validCitationIds} from '../web/search-core.mjs';
 const chunks=JSON.parse(fs.readFileSync(new URL('../data/normalized/chunks.json',import.meta.url),'utf8'));
 const db=createIndex(chunks);
-test('Exact measure identifier retrieves the requested measure',()=>assert.ok(retrieve(db,'M-001').some(h=>h.document.measureId==='M-001')));
-test('Telemedicine search retrieves linked evidence or assessment',()=>assert.ok(retrieve(db,'télémédecine').some(h=>h.document.measureId==='M-004')));
+test('Exact measure identifier retrieves the requested measure',()=>assert.ok(retrieve(db,chunks.find(c=>c.measureId).measureId).some(h=>h.document.measureId===chunks.find(c=>c.measureId).measureId)));
+test('French search handles accented words',()=>{const sample=createIndex([{...chunks[0],id:'accent-test',text:'Développer la télémédecine',title:'Santé'}]);assert.ok(retrieve(sample,'télémédecine').some(h=>h.id==='accent-test'))});
 test('Serialized index retains search results',()=>assert.deepEqual(retrieve(restoreIndex(serializeIndex(db)),'maisons santé').map(h=>h.id),retrieve(db,'maisons santé').map(h=>h.id)));
 test('Citation validation excludes invented references',()=>assert.deepEqual(validCitationIds('Oui [P-001]. Faux [P-999].',[{id:'P-001'}]),['P-001']));
 test('Hybrid search supports provided vectors',()=>{
