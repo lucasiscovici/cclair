@@ -11,7 +11,7 @@ RUN python -m pip install --no-cache-dir -r requirements.txt \
     && chmod 1777 /workspace/.cache
 
 COPY scripts/editor_server.py scripts/dataset.py scripts/prepare_data.py scripts/mandates.py ./scripts/
-COPY editor/index.html editor/editor.js editor/editor.css ./editor/
+COPY editor/index.html editor/editor.js editor/editor.css editor/favicon.svg ./editor/
 
 USER 1000:1000
 EXPOSE 8765

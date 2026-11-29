@@ -4,11 +4,13 @@ Les changements en attente restent dans **Non publié**. La publication d’une 
 
 ## Non publié
 
-Première version prévue : **1.0.0**. Le numéro existe dans les fichiers du projet ; sa présence ne signifie pas qu’une release a déjà été publiée.
+Première version prévue : **1.0.0**. Le numéro existe dans les fichiers du projet ; sa présence ne signifie pas qu’un tag ou une release a déjà été publié.
 
 ### Ajouts
 
 - Catalogue de mandats et corpus séparés : mesures, bilans, preuves, citations, sources et documents restent associés au mandat choisi.
+- Pays explicite dans le catalogue et classement interne pays → type → mandat, avec affichage du pays masqué dans le site public actuel.
+- Classement visible des mandats en présidentiel, municipal ou autre, avec une fonction libre pour préciser le rôle.
 - Éditeur local avec création de mandat, formulaires, éléments liés, prévisualisation, enregistrement et export des CSV ; mode démo sur une copie temporaire.
 - Outils CLI et MCP local pour lire et modifier les données, avec contrôle de révision et mandat explicite.
 - Configuration Docker Compose pour lancer l’éditeur et environnement Conda pour éditer ou développer ; guide d’installation dédié.
@@ -16,16 +18,26 @@ Première version prévue : **1.0.0**. Le numéro existe dans les fichiers du pr
 - Chatbot contextuel, questions proposées dans les fiches, réponses progressives, historique de session et filtres à choix multiples.
 - Documentation de l’architecture, des données, de l’édition, des contributions et de la sécurité ; formulaires d’issue et modèle de pull request.
 - Guide de versionnement et journal des changements communs au projet.
+- Présentation du projet configurable et préparation de la première version `1.0.0`.
+- Liens vers les fiches de références sur GitHub et guide distinguant notices générées, documents originaux et captures externes.
+- Icône de Clair dans l’onglet du site et de l’éditeur.
+- Chargement du module RAG à l’ouverture du chatbot et groupes thématiques de passages et vecteurs chargés selon le périmètre de recherche.
+- Cache IndexedDB des fichiers publics avec contrôle d’empreinte et de taille, limite de stockage et repli réseau ; les conversations restent séparées.
+- Variantes Brotli avec décompression native détectée et repli sur les fichiers non compressés, sans dépendance à une compression HTTP automatique de l’hébergeur.
+- Reprise automatique par mots-clés si l’index sémantique, E5 ou les vecteurs sont indisponibles, avec maintien du contexte, annonce du mode réel et conservation dans l’historique ; les erreurs de données restent explicites.
 
 ### Modifications
 
-- CSV comme référence unique des tables, organisés dans `mandats/<id>/data/csv/`, avec JSON et fiches générés pour la consultation.
+- CSV comme référence unique des tables, organisés dans `mandats/<pays>/<groupe>/<id>/data/csv/`, avec JSON et fiches générés pour la consultation.
+- Classement du corpus Emmanuel Macron 2017–2022 dans `mandats/france/presidentiels/emmanuel-macron-2017-2022/`, sans changer les identifiants de mandat, de mesures ou les adresses publiques du corpus.
 - Reconnaissance des renommages d’identifiants lorsque les autres champs sont identiques et la correspondance unique ; conservation des alias et réparation des références.
 - Préparation des seuls fichiers modifiés et réutilisation des vecteurs inchangés lorsque le cache est disponible.
 - Recherche, favoris et discussions isolés par mandat ; exports contextualisés.
 - Validation sur toutes les PR, contrôle des fichiers générés, branche à jour et historique linéaire ; publication GitHub Pages après fusion dans `main`.
 - Contribution par PR avec deux approbations et fusion par rebase ; exception manuelle du propriétaire conservée.
-- Présentation du dépôt et clarification des rôles de GitHub, GitHub Pages et de la publication séparée dans ChatGPT.
+- Présentation du dépôt et clarification des rôles des sources, des outils locaux et de la publication GitHub Pages.
+- Titre du site indépendant du mandat consulté : « Clair — Comprendre les engagements publics ».
+- Liens et configuration actualisés pour le dépôt `lucasiscovici/cclair`.
 
 ### Corrections
 

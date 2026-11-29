@@ -1,16 +1,18 @@
 # Documentation de Clair
 
-[Présentation du projet](../README.md) · [Site public](https://lucasiscovici.github.io/cclerc/)
+[Présentation du projet](../README.md) · [Site public](https://lucasiscovici.github.io/cclair/)
 
 ## Choisir un point de départ
 
 | Je veux… | Guide |
 | --- | --- |
-| Comprendre le rôle de `web/`, des CSV et des hébergements | [Architecture et publication](architecture.md) |
+| Comprendre le rôle de `web/`, des CSV et de GitHub Pages | [Architecture et publication](architecture.md) |
 | Démarrer l’éditeur avec Docker Compose ou Conda | [Installation](installation.md) |
 | Ajouter ou corriger une mesure dans un formulaire | [Éditeur local](edition.md) |
 | Comprendre les tables, modifier les CSV ou créer un mandat | [Données et mandats](donnees.md) |
+| Distinguer une source originale, sa fiche GitHub et une copie archivée | [Sources et documents](sources.md) |
 | Savoir si la recherche et le chatbot fonctionnent sur mon appareil | [Compatibilité et replis](compatibilite.md) |
+| Comprendre les téléchargements, les caches et la compression | [Chargement et performances](performances.md) |
 | Utiliser une IA avec le dépôt ou les outils MCP | [IA et MCP](ai.md) |
 | Installer le projet, vérifier un changement et ouvrir une PR | [Contribuer](../CONTRIBUTING.md) |
 | Comprendre les limites d’exposition du serveur local | [Sécurité](../SECURITY.md) |

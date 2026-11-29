@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import {execFileSync} from 'node:child_process';
 import {createIndex,restoreIndex,serializeIndex,retrieve,validCitationIds} from '../web/search-core.mjs';
-const catalog=JSON.parse(fs.readFileSync(new URL('../mandats/index.json',import.meta.url),'utf8'));
-const chunks=JSON.parse(fs.readFileSync(new URL('../mandats/'+catalog.defaultMandat+'/data/normalized/chunks.json',import.meta.url),'utf8'));
+const bundlePath=execFileSync('python',['-c',"import sys; from pathlib import Path; sys.path.insert(0, 'scripts'); from mandates import resolve; print(resolve(Path('.')))"],{cwd:new URL('..',import.meta.url),encoding:'utf8'}).trim();
+const chunks=JSON.parse(fs.readFileSync(bundlePath+'/data/normalized/chunks.json','utf8'));
 const db=createIndex(chunks);
 test('Exact measure identifier retrieves the requested measure',()=>assert.ok(retrieve(db,chunks.find(c=>c.measureId).measureId).some(h=>h.document.measureId===chunks.find(c=>c.measureId).measureId)));
 test('French search handles accented words',()=>{const sample=createIndex([{...chunks[0],id:'accent-test',text:'Développer la télémédecine',title:'Santé'}]);assert.ok(retrieve(sample,'télémédecine').some(h=>h.id==='accent-test'))});
@@ -54,3 +55,11 @@ test('Separate mandate indexes isolate identical measure and proof IDs in every 
  }
 });
 test('A new mandate without records has a valid empty index',()=>{assert.deepEqual(retrieve(createIndex([]),'école',{measureIds:[]}),[])});
+test('Explicit document scope survives loading one thematic shard without its cross-theme relation',()=>{
+ const document={...chunks[0],id:'doc-scoped',measureId:'',sourceId:'SRC-1',title:'Rapport territorial',text:'rapport territorial',scopeKeys:['M-1','M-2']};
+ const index=createIndex([document],[[1,0,0]],3);
+ for(const mode of ['fulltext','hybrid','vector']){
+  assert.equal(retrieve(index,'rapport',{mode,vector:[1,0,0],measureIds:['M-2']})[0]?.id,'doc-scoped');
+  assert.equal(retrieve(index,'rapport',{mode,vector:[1,0,0],measureIds:['M-3']}).length,0);
+ }
+});

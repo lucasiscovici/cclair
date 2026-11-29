@@ -11,6 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 import dataset as ds
+import mandates
 
 HAS_MCP = importlib.util.find_spec('mcp') is not None
 
@@ -67,14 +68,13 @@ class MCPProtocolTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.ids = ['mandat-a', 'mandat-b']
-        for mid in self.ids:
-            csv_fixture(self.root / 'mandats' / mid)
         metadata = [{
-            'id': mid, 'title': f'Mandat {mid}', 'person': 'Personne fictive',
+            'id': mid, 'country':'france', 'type': 'presidentiel' if mid=='mandat-a' else 'municipal', 'title': f'Mandat {mid}', 'person': 'Personne fictive',
             'office': 'Maire', 'territory': 'Commune fictive', 'startYear': 2020,
             'endYear': 2026, 'assessmentDate': '2026-01-01', 'description': '',
         } for mid in self.ids]
-        (self.root / 'mandats' / 'index.json').write_text(json.dumps({'version': 1, 'defaultMandat': self.ids[0], 'mandats': metadata}), encoding='utf-8')
+        for item in metadata:csv_fixture(self.root / mandates.bundle_relative_path(item))
+        (self.root / 'mandats' / 'index.json').write_text(json.dumps({'version': 1, 'countries':[{'id':'france','label':'France','code':'FR'}], 'defaultCountry':'france', 'defaultMandat': self.ids[0], 'mandats': metadata}), encoding='utf-8')
 
     async def test_protocol_resources_and_mandate_isolated_edit(self):
         async with client_for(self.root) as client:
@@ -84,6 +84,8 @@ class MCPProtocolTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(any('excel' in name for name in names))
             catalogue = result_json(await client.call_tool('clair_mandats', {}))
             self.assertEqual([m['id'] for m in catalogue['mandats']], self.ids)
+            self.assertEqual([m['type'] for m in catalogue['mandats']], ['presidentiel','municipal'])
+            self.assertEqual(catalogue['defaultCountry'],'france');self.assertEqual([m['country'] for m in catalogue['mandats']],['france','france'])
             resources = await client.list_resources()
             self.assertTrue({'clair://guide', 'clair://schema', 'clair://mandats'} <= {str(r.uri).rstrip('/') for r in resources.resources})
             resource = await client.read_resource('clair://schema')
@@ -108,11 +110,11 @@ class MCPProtocolTests(unittest.IsolatedAsyncioTestCase):
             crossed = await client.call_tool('clair_apply_changes', {'mandat_id': 'mandat-b', 'operations': ops, 'expected_revision': preview['revision']})
             self.assertTrue(crossed.isError)
             self.assertEqual(snapshot(self.root), before)
-            other_before = snapshot(self.root / 'mandats' / 'mandat-b')
+            other_before = snapshot(mandates.resolve(self.root,'mandat-b'))
             applied = result_json(await client.call_tool('clair_apply_changes', {'mandat_id': 'mandat-a', 'operations': ops, 'expected_revision': preview['revision']}))
             self.assertTrue(applied['applied'])
             self.assertEqual(applied['mandatId'], 'mandat-a')
-            self.assertEqual(snapshot(self.root / 'mandats' / 'mandat-b'), other_before)
+            self.assertEqual(snapshot(mandates.resolve(self.root,'mandat-b')), other_before)
             updated = result_json(await client.call_tool('clair_rows', {'mandat_id': 'mandat-a', 'table': 'mesures'}))
             self.assertEqual(updated['rows'][0]['Mesure'], 'Une mesure corrigée')
             reused = await client.call_tool('clair_apply_changes', {'mandat_id': 'mandat-a', 'operations': ops, 'expected_revision': preview['revision']})
@@ -124,7 +126,7 @@ class MCPProtocolTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(renamed['changes']['mesures']['renamed'], {'M-001': 'M-009'})
             proofs = result_json(await client.call_tool('clair_rows', {'mandat_id': 'mandat-a', 'table': 'preuves'}))
             self.assertEqual(proofs['rows'][0]['ID mesure'], 'M-009')
-            self.assertEqual(snapshot(self.root / 'mandats' / 'mandat-b'), other_before)
+            self.assertEqual(snapshot(mandates.resolve(self.root,'mandat-b')), other_before)
 
     async def test_missing_unknown_or_unsafe_scope_cannot_write(self):
         async with client_for(self.root) as client:
@@ -148,8 +150,18 @@ class MCPProtocolTests(unittest.IsolatedAsyncioTestCase):
             default = result_json(await client.call_tool('clair_schema', {}))
             self.assertEqual(default['mandatId'], 'mandat-a')
 
+    async def test_legacy_flat_catalogue_without_type_remains_readable(self):
+        source=mandates.resolve(self.root,'mandat-a');source.rename(self.root/'mandats/mandat-a')
+        catalogue=mandates.catalog(self.root);del catalogue['mandats'][0]['type'];del catalogue['mandats'][0]['country']
+        (self.root/'mandats/index.json').write_text(json.dumps(catalogue))
+        async with client_for(self.root) as client:
+            result=result_json(await client.call_tool('clair_rows',{'mandat_id':'mandat-a','table':'mesures'}))
+            self.assertEqual(result['rows'][0]['ID mesure'],'M-001')
+            catalogue=result_json(await client.call_tool('clair_mandats',{}))
+            self.assertNotIn('type',catalogue['mandats'][0])
+
     async def test_legacy_csv_root_has_no_implicit_mandate(self):
-        root = self.root / 'mandats' / 'mandat-a'
+        root = mandates.resolve(self.root,'mandat-a')
         async with client_for(root) as client:
             schemas = result_json(await client.call_tool('clair_schema', {}))
             self.assertIsNone(schemas['mandatId'])

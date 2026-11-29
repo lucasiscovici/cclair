@@ -1,6 +1,6 @@
 """Local MCP for Clair's canonical CSV data. No network listener or Git credentials.
 
-Run: python scripts/mcp_server.py [--root /absolute/path/to/cclerc]
+Run: python scripts/mcp_server.py [--root /absolute/path/to/cclair]
 Tools never accept arbitrary paths or execute arbitrary shell commands.
 """
 from __future__ import annotations
@@ -18,7 +18,11 @@ READ = {'readOnlyHint': True, 'destructiveHint': False, 'openWorldHint': False}
 WRITE = {'readOnlyHint': False, 'destructiveHint': True, 'openWorldHint': False}
 
 GUIDE = '''Clair uses mandats/index.json to list separate mandates and
-mandats/<id>/data/csv/*.csv as the only canonical records. Start with clair_mandats,
+mandats/<country>/<category>/<id>/data/csv/*.csv as the only canonical records. The
+catalogue declares countries and defaultCountry; a mandate's country must be registered. Types map to
+presidentiel -> presidentiels, municipal -> municipaux, autre -> autres. Legacy catalogue
+entries without country keep mandats/<category>/<id>/; entries without type keep
+mandats/<id>/. Never infer a country or type from the office. Start with clair_mandats,
 then clair_schema and clair_rows for the selected mandat_id. A missing mandat_id may
 select the catalogue default for reading only; editing always requires an explicit ID.
 M-001 and SRC-001 identify different records in different mandates. Never mix their

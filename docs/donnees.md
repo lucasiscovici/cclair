@@ -6,7 +6,19 @@ Les CSV sont la seule source de données éditable de Clair. Ce guide décrit le
 
 ## Un dossier par mandat, des CSV comme seule référence
 
-Le catalogue `mandats/index.json` décrit chaque mandat : identifiant, titre, personne, fonction, territoire, années et date d’arrêté du bilan. Les données sont dans `mandats/<id>/data/csv/`, avec sept tables UTF-8 séparées par des points-virgules. Les guillemets CSV standards préservent les citations contenant des retours à la ligne.
+Le catalogue `mandats/index.json` décrit les pays et chaque mandat : identifiant, pays, type, titre, personne, fonction, territoire, années et date d’arrêté du bilan. Les données sont dans `mandats/<pays>/<groupe>/<id>/data/csv/`, avec sept tables UTF-8 séparées par des points-virgules. Les guillemets CSV standards préservent les citations contenant des retours à la ligne.
+
+La France est le seul pays enregistré dans l’organisation interne. Le catalogue contient `countries: [{"id":"france","label":"France","code":"FR"}]` et `defaultCountry: "france"`. Chaque mandat français porte `country: "france"`. Le pays désigne le cadre national ; `territory` décrit le périmètre du mandat, par exemple « France » pour la présidence ou le nom d’une commune pour une mairie. Ce niveau de classement reste masqué dans l’interface publique actuelle.
+
+| Type dans le catalogue | Libellé | Groupe de dossiers |
+| --- | --- | --- |
+| `presidentiel` | Présidentiel | `mandats/france/presidentiels/` |
+| `municipal` | Municipal | `mandats/france/municipaux/` |
+| `autre` | Autre | `mandats/france/autres/` |
+
+Le corpus existant est [France → Présidentiel → Emmanuel Macron — 2017–2022](../mandats/france/presidentiels/emmanuel-macron-2017-2022/). Le classement détermine son dossier ; son identifiant reste `emmanuel-macron-2017-2022`. Les commandes CLI et les outils MCP utilisent toujours cet identifiant, sans lui ajouter le pays ni le groupe.
+
+Le champ `office` (« fonction ») reste un texte libre, par exemple « Président de la République » ou « Maire ». Le type organise les corpus ; la méthode et les preuves fournies déterminent leur lecture. Pour un mandat municipal, renseigner la personne ou l’équipe indiquée par les sources et préciser les responsabilités dans les données : le classement ne produit pas automatiquement un jugement sur le maire ou son équipe.
 
 | Table | Contenu |
 | --- | --- |
@@ -19,6 +31,8 @@ Le catalogue `mandats/index.json` décrit chaque mandat : identifiant, titre, pe
 | `thematiques.csv` | Liens entre thèmes et mesures |
 
 Un identifiant comme `M-001` appartient à **un mandat précis**. Il peut exister dans plusieurs mandats sans désigner la même mesure. Les sources, documents, alias et bilans restent également dans leur mandat ; il n’existe pas de déduplication globale des sources. Le site conserve la recherche, le chatbot et les favoris dans ce même périmètre. Les résultats ne constituent pas un classement automatique entre fonctions ou périodes différentes.
+
+`sources.csv` décrit les références et génère les fiches de `content/sources/`. Une fiche GitHub n’est pas une copie du document : les originaux facultatifs vont dans `documents/SRC-xxx/`. Le corpus actuel n’en fournit pas. Voir [le guide des sources](sources.md).
 
 ## Modifier les données simplement
 
@@ -68,6 +82,8 @@ Préparer un fichier `nouveau-mandat.json` avec les métadonnées réelles :
 ```json
 {
   "id": "exemple-mairie-2026",
+  "country": "france",
+  "type": "municipal",
   "title": "Mandat municipal 2026–2032",
   "person": "Nom de la personne",
   "office": "Maire",
@@ -83,5 +99,5 @@ Préparer un fichier `nouveau-mandat.json` avec les métadonnées réelles :
 python scripts/data_cli.py create --metadata nouveau-mandat.json
 ```
 
-Cette commande crée un mandat vide, ses sept CSV et son entrée de catalogue. L’identifiant utilise des minuscules, chiffres et tirets ; il doit être unique. `endYear` peut être `null` si la fin est inconnue ; `assessmentDate` est vide ou au format `YYYY-MM-DD`. Les mandats déjà présents conservent leurs données. Ajouter ensuite les lignes dans le nouveau mandat, puis préparer les fiches avant la PR.
+Cette commande crée le mandat vide dans le pays et le groupe indiqués, ses sept CSV et son entrée de catalogue. L’exemple ci-dessus sera rangé dans `mandats/france/municipaux/exemple-mairie-2026/` ; c’est un exemple de commande, pas un corpus déjà ajouté au dépôt. Choisir un `country` enregistré dans `countries` — actuellement `france` — et un `type` parmi `presidentiel`, `municipal` ou `autre`. L’identifiant utilise des minuscules, chiffres et tirets ; il doit être unique dans le catalogue. `endYear` peut être `null` si la fin est inconnue ; `assessmentDate` est vide ou au format `YYYY-MM-DD`. Les mandats déjà présents conservent leurs données. Ajouter ensuite les lignes dans le nouveau mandat, puis préparer les fiches avant la PR.
 

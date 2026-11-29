@@ -1,13 +1,13 @@
 {
-  "name": "cclerc",
+  "name": "cclair",
   "description": "Clair — Explorer les engagements, bilans et sources des mandats publics avec une recherche documentaire locale.",
-  "homepage": "https://lucasiscovici.github.io/cclerc/",
+  "homepage": "https://lucasiscovici.github.io/cclair/",
   "repository": {
     "type": "git",
-    "url": "https://github.com/lucasiscovici/cclerc.git"
+    "url": "https://github.com/lucasiscovici/cclair.git"
   },
   "bugs": {
-    "url": "https://github.com/lucasiscovici/cclerc/issues"
+    "url": "https://github.com/lucasiscovici/cclair/issues"
   },
   "private": true,
   "version": "1.0.0",
@@ -28,7 +28,8 @@
     "@orama/orama": "3.1.18"
   },
   "devDependencies": {
-    "esbuild": "0.28.2"
+    "esbuild": "0.28.2",
+    "fake-indexeddb": "6.2.8"
   },
   "overrides": {
     "@huggingface/transformers": {

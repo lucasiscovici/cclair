@@ -88,3 +88,7 @@ conda env update -f environment.yml --prune
 ```
 
 Quitter l’environnement avec `conda deactivate`. La publication reste une étape distincte par branche et PR ; consulter [le guide de contribution](../CONTRIBUTING.md).
+
+## Servir le site ailleurs
+
+Après `npm run build`, copier le contenu de `dist/` sur un hébergement statique en conservant les sous-dossiers. Les données et les assets utilisent des chemins relatifs : le site peut être servi à la racine ou dans un sous-dossier. Utiliser HTTPS en production ; `localhost` reste adapté aux essais. GitHub Pages est l’hébergement configuré du projet, sans dépendance à son API pendant la consultation. Les liens vers les fiches GitHub se règlent dans `config.json` (`repository.url` et `repository.ref`). L’IA de Chrome reste une option selon le navigateur et l’appareil.

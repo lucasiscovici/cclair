@@ -1,12 +1,13 @@
 ---
 name: clair-publish
-description: Modifier, tester et publier le site Clair et sa recherche sémantique ou hybride depuis le dépôt GitHub cclerc. Utiliser pour le sélecteur de mandat, les filtres, le chatbot contextuel, les embeddings et le workflow GitHub Pages.
+description: Modifier, tester et publier le site Clair et sa recherche sémantique ou hybride depuis le dépôt GitHub cclair. Utiliser pour le sélecteur de mandat, les filtres, le chatbot contextuel, les embeddings et le workflow GitHub Pages.
 ---
 
 # Publier Clair
 
 1. Lire `AGENTS.md`, `package.json`, `config.json`, `mandats/index.json` et `.github/workflows/publish.yml`. Vérifier `git status` et le HEAD distant ; préserver le travail existant. Travailler dans une branche dédiée, jamais directement sur `main`.
 2. Pour les données, suivre `clair-data`. Modifier `web/` pour la consultation et `editor/` pour l’éditeur local. Ne pas éditer manuellement `dist/`, les index, ni les JSON et fiches générés des mandats.
+   Conserver le classement interne par pays et type défini dans `mandats/index.json`. Utiliser le résolveur Python pour les chemins de stockage ; les URL publiques conservent l’identifiant du mandat. Afficher le type et respecter `showCountries: false` pour masquer le pays dans l’interface publique. Les liens GitHub désignent les fiches du commit publié ; ne pas les présenter comme des copies intégrales de pages externes.
 3. Exécuter `python scripts/data_cli.py sync`, `npm run prepare:data`, `npm test`, puis `npm run build`. Vérifier tous les mandats du catalogue. Réutiliser le cache de vecteurs : il dépend du texte et du modèle. Committer le catalogue et les CSV, état, alias, JSON et fiches modifiés par la préparation ; la CI exige des sorties cohérentes.
 4. Vérifier la version de corpus des index et données de chaque mandat. Tester une recherche sémantique, une hybride, une sélection vide, une question contextuelle et un changement de mandat. Vérifier que `M-001` dans un corpus ne récupère ni résultats, favoris, citations ni conversation d’un autre. Ne pas annoncer la génération Chrome comme testée si seule la recherche fonctionne.
 5. Examiner le diff et ouvrir une PR vers `main`. Vérifier que la branche contient la dernière version de sa cible ; si elle avance, rebaser et relancer la CI. Exiger deux revues approuvées et `clair-validation` réussi avant fusion. S’arrêter tant que ces conditions manquent ; ne pas s’auto-approuver ni contourner les protections.
