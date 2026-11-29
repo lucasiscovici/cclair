@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "corpusVersion": "5cd08239407ec2ec0dc6e4c05062bc66afa45c41f55300da152a81835784f2a4",
+  "sourceFile": "data/source/programme.xlsx",
+  "sourceSha256": "13b734a612c23cf5a614ecd9f4223ef8a4b490b3be4b745e574120f5b0df0a3f",
+  "example": false,
+  "counts": {
+    "mesures": 704,
+    "bilans": 704,
+    "preuves": 1698,
+    "citations": 1527,
+    "sources": 1121,
+    "methode": 21,
+    "thematiques": 1013
+  },
+  "chunks": 5342,
+  "documents": [],
+  "warnings": [
+    "Aucun document original fourni : le RAG porte sur les textes contenus dans le classeur."
+  ]
+}
