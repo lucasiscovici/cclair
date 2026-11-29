@@ -1,0 +1,83 @@
+name: Mettre à jour Clair
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'data/source/**'
+      - 'documents/**'
+      - 'scripts/**'
+      - 'web/**'
+      - 'tests/**'
+      - 'config.json'
+      - 'package*.json'
+      - 'requirements.txt'
+      - '.github/workflows/**'
+  workflow_dispatch:
+    inputs:
+      semantic:
+        description: 'Préparer aussi les embeddings (optionnel, plus long)'
+        type: boolean
+        default: false
+permissions:
+  contents: write
+concurrency:
+  group: clair-publication
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: pip install -r requirements.txt
+      - run: npm ci --no-audit --no-fund --onnxruntime-node-install-cuda=skip
+      - name: Restaurer les embeddings inchangés
+        if: inputs.semantic || vars.SEMANTIC_SEARCH == 'true'
+        uses: actions/cache@v4
+        with:
+          path: .cache
+          key: embeddings-v1-${{ runner.os }}-${{ hashFiles('config.json', 'package-lock.json') }}-${{ github.sha }}
+          restore-keys: |
+            embeddings-v1-${{ runner.os }}-${{ hashFiles('config.json', 'package-lock.json') }}-
+      - run: npm run prepare:data
+      - run: npm test
+      - name: Construire le site et la recherche
+        env:
+          SEMANTIC: ${{ inputs.semantic || vars.SEMANTIC_SEARCH == 'true' }}
+        run: |
+          if [ "$SEMANTIC" = "true" ]; then
+            npm run build:semantic
+          else
+            npm run build
+          fi
+      - name: Enregistrer uniquement les changements de fiches
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add data/normalized content
+          if ! git diff --cached --quiet; then
+            git commit -m 'Actualiser les fiches depuis l’Excel'
+            git push
+          fi
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publier
+        id: deployment
+        uses: actions/deploy-pages@v4

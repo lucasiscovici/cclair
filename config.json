@@ -1,0 +1,15 @@
+{
+  "title": "Clair — Explorer le programme",
+  "example": false,
+  "source": "data/source/programme.xlsx",
+  "embedding": {
+    "model": "Xenova/multilingual-e5-small",
+    "revision": "761b726dd34fb83930e26aab4e9ac3899aa1fa78",
+    "dtype": "q8",
+    "dimensions": 384,
+    "pooling": "mean",
+    "normalize": true,
+    "queryPrefix": "query: ",
+    "passagePrefix": "passage: "
+  }
+}

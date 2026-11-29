@@ -1,0 +1,32 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {createIndex,restoreIndex,serializeIndex,retrieve,validCitationIds} from '../web/search-core.mjs';
+const chunks=JSON.parse(fs.readFileSync(new URL('../data/normalized/chunks.json',import.meta.url),'utf8'));
+const db=createIndex(chunks);
+test('Exact measure identifier retrieves the requested measure',()=>assert.ok(retrieve(db,'M-001').some(h=>h.document.measureId==='M-001')));
+test('Telemedicine search retrieves linked evidence or assessment',()=>assert.ok(retrieve(db,'télémédecine').some(h=>h.document.measureId==='M-004')));
+test('Serialized index retains search results',()=>assert.deepEqual(retrieve(restoreIndex(serializeIndex(db)),'maisons santé').map(h=>h.id),retrieve(db,'maisons santé').map(h=>h.id)));
+test('Citation validation excludes invented references',()=>assert.deepEqual(validCitationIds('Oui [P-001]. Faux [P-999].',[{id:'P-001'}]),['P-001']));
+test('Hybrid search supports provided vectors',()=>{
+  const items=[{...chunks[0],id:'a',text:'habitation logement'},{...chunks[0],id:'b',text:'école enseignement'}];
+  const index=createIndex(items,[[1,0,0],[0,1,0]],3);
+  assert.ok(retrieve(index,'logement',{vector:[1,0,0]}).some(h=>h.id==='a'));
+});
+import {embeddingKey} from '../scripts/embedding-cache.mjs';
+test('Embedding cache invalidates only on model or embedded text changes',()=>{
+ const cfg={model:'test',revision:'v1',passagePrefix:'passage: '};
+ const c={id:'M-001',title:'Santé',text:'Un constat',verdict:'Tenu'};
+ assert.equal(embeddingKey(c,cfg),embeddingKey({...c,id:'M-002',verdict:'Non tenu'},cfg));
+ assert.notEqual(embeddingKey(c,cfg),embeddingKey({...c,text:'Autre constat'},cfg));
+ assert.notEqual(embeddingKey(c,cfg),embeddingKey(c,{...cfg,revision:'v2'}));
+});
+test('Rebuilt index excludes deleted records and includes modifications',()=>{
+ const old={...chunks[0],id:'old',text:'xylophone',title:'ancien'};
+ const keep={...chunks[0],id:'keep',text:'chocolat',title:'stable'};
+ assert.ok(retrieve(createIndex([old,keep]),'xylophone').some(h=>h.id==='old'));
+ const current=createIndex([{...keep,text:'pistache'}]);
+ assert.equal(retrieve(current,'xylophone').length,0);
+ assert.equal(retrieve(current,'chocolat').length,0);
+ assert.equal(retrieve(current,'pistache')[0].id,'keep');
+});
