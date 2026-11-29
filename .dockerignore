@@ -13,3 +13,4 @@ editor/**
 !editor/index.html
 !editor/editor.js
 !editor/editor.css
+!editor/favicon.svg

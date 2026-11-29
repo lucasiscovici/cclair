@@ -90,6 +90,10 @@ jobs:
                   if attempt == 29:
                       raise
                   time.sleep(1)
+          with urllib.request.urlopen(base + '/editor/favicon.svg', timeout=2) as response:
+              assert response.status == 200
+              assert response.headers.get_content_type() == 'image/svg+xml'
+              assert b'<svg' in response.read()
           with urllib.request.urlopen(base + '/api/mandats') as response:
               catalog = json.load(response)
           assert isinstance(catalog['mandats'], list)
@@ -98,7 +102,7 @@ jobs:
               with urllib.request.urlopen(base + '/api/state?mandat=' + mandate) as response:
                   state = json.load(response)
               assert len(state['tables']) == 7
-          print('Interface, catalogue et tables accessibles dans le conteneur.')
+          print('Interface, icône, catalogue et tables accessibles dans le conteneur.')
           PY
       - name: Construire la recherche hybride
         run: npm run build
