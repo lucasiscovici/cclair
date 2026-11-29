@@ -67,7 +67,7 @@ Les modifications sont validées avant écriture. Le script utilise un verrou lo
 
 ## Pull requests et publication
 
-`main` reçoit les changements uniquement par PR. La règle de contribution est : **deux revues approuvées, contrôle `clair-validation` réussi, branche à jour avec sa cible, fusion par rebase uniquement**. Aucun push direct ni contournement des protections.
+`main` reçoit les changements par PR. La règle de contribution est : **deux revues approuvées, contrôle `clair-validation` réussi, branche à jour avec sa cible, fusion par rebase uniquement**. Le propriétaire `lucasiscovici` dispose d’une exception manuelle : cocher **Merge without waiting for requirements to be met (bypass rules)**, puis **Rebase and merge**. Les collaborateurs restent soumis aux règles ; les agents préparent les PR et n’utilisent pas cette exception à sa place.
 
 ```sh
 python scripts/data_cli.py sync
@@ -109,7 +109,7 @@ Le modèle d’embeddings `Xenova/multilingual-e5-small`, quantifié et figé à
 
 La génération utilise Gemini Nano via la Prompt API de Chrome, selon la disponibilité matérielle et navigateur. La recherche fonctionne aussi sans génération. Les synthèses doivent être vérifiées dans les passages cités ; les verdicts, preuves et réserves restent ceux du fichier fourni. Les décomptes globaux sont calculés sur la sélection complète, jamais extrapolés depuis les seuls passages retrouvés.
 
-L’import Excel dans le site permet une prévisualisation **locale**. Il ne publie pas de données et désactive le chatbot partagé pour éviter une réponse fondée sur un autre corpus.
+Le site consulte uniquement la version publiée des données. Il ne propose pas d’import Excel local ; un lien discret en bas de page permet de télécharger le classeur courant. Les modifications passent par les CSV, les scripts et le MCP décrits plus haut. Une application web d’édition séparée reste à construire.
 
 Voir les [prérequis des navigateurs, les modes de secours et les coûts](docs/compatibilite.md).
 
@@ -147,4 +147,4 @@ python -m http.server 8080 --directory dist
 
 `npm run build` prépare la recherche hybride. `npm run build:lexical` sert aux essais rapides sans embeddings. `npm run check:generated` vérifie les sorties. GitHub Pages est déjà configuré pour GitHub Actions.
 
-Le dépôt et le site sont publics : n’y déposer que des données publiables. Composants : Orama et Transformers.js (Apache-2.0), multilingual-e5-small (MIT), SheetJS Community Edition 0.18.5 (Apache-2.0), MCP Python SDK (MIT). Les documents sources conservent leurs propres droits.
+Le dépôt et le site sont publics : n’y déposer que des données publiables. Composants : Orama et Transformers.js (Apache-2.0), multilingual-e5-small (MIT), MCP Python SDK (MIT). Les documents sources conservent leurs propres droits.
