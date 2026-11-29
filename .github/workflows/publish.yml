@@ -86,7 +86,7 @@ jobs:
                       assert response.status == 200
                       assert b'<html' in response.read().lower()
                   break
-              except (urllib.error.URLError, TimeoutError):
+              except (urllib.error.URLError, ConnectionError, TimeoutError):
                   if attempt == 29:
                       raise
                   time.sleep(1)
