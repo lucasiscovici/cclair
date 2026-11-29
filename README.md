@@ -11,9 +11,9 @@ Explorer les mesures, bilans, preuves et sources du programme 2017–2022. Le ch
 Deux parcours possibles :
 
 - **CSV** : modifier `mesures.csv`, `bilans.csv`, `preuves.csv`, etc. dans une branche ou utiliser le script ci-dessous. Les changements sont lisibles dans GitHub.
-- **Excel** : remplacer `data/source/programme.xlsx` par une nouvelle version complète. La synchronisation détecte son changement et actualise les CSV. Pour repartir des dernières données CSV, exporter un nouveau classeur avant de l’éditer.
+- **Excel** : importer la nouvelle version complète avec `data_cli.py import-excel … --apply`, puis préparer et committer les CSV et les fiches obtenus dans une branche. Pour repartir des dernières données CSV, exporter un nouveau classeur avant de l’éditer.
 
-Ne pas modifier simultanément les CSV et le fichier d’import Excel : le système signale ce conflit au lieu d’écraser des changements. L’Excel d’import n’est pas réécrit après chaque édition CSV ; utiliser l’export pour obtenir un classeur à jour.
+Ne pas modifier indépendamment les CSV et le fichier d’import Excel : le système signale ce conflit au lieu d’écraser des changements. Les CSV produits par un import Excel doivent en revanche être committés avec cet import. L’Excel d’import n’est pas réécrit après chaque édition CSV ; utiliser l’export pour obtenir un classeur à jour.
 
 | Changement | Traitement |
 | --- | --- |
@@ -63,7 +63,29 @@ python scripts/data_cli.py export-excel data/exports/programme.xlsx
 python scripts/data_cli.py sync
 ```
 
-Les modifications sont validées avant écriture. Le script utilise un verrou local et un contrôle de révision ; l’historique Git permet de revenir en arrière. Sur GitHub, committer les entrées CSV modifiées ou le nouveau classeur : **Actions prépare les fiches, les index et republie le site automatiquement**. En cas de validation ou construction échouée, le site précédent reste en ligne.
+Les modifications sont validées avant écriture. Le script utilise un verrou local et un contrôle de révision ; l’historique Git permet de revenir en arrière. Sur GitHub, proposer les changements par une **pull request vers `main`** : committer les entrées modifiées ainsi que les CSV, l’état, les alias et les fiches produits par les scripts. La CI vérifie que cette préparation n’introduit aucune différence. Elle ne crée jamais de commit dans `main`. Après les deux approbations et la fusion autorisée, le workflow publie automatiquement le site. En cas d’échec, le site précédent reste en ligne.
+
+## Pull requests et publication
+
+`main` reçoit les changements uniquement par PR. La règle de contribution est : **deux revues approuvées, contrôle `clair-validation` réussi, branche à jour avec sa cible, fusion par rebase uniquement**. Aucun push direct ni contournement des protections.
+
+```sh
+python scripts/data_cli.py sync
+npm run prepare:data
+npm test
+npm run build
+python scripts/export_cached.py
+```
+
+Examiner et committer les sorties modifiées de `data/csv/`, `data/input-state.json`, `data/aliases.json`, `data/normalized/` et `content/` dans la branche de travail. Ne pas modifier ces sorties générées à la main. Ouvrir ensuite une PR. Si `main` avance, rebaser la branche sur la cible actuelle et laisser la CI vérifier à nouveau ; les approbations requises doivent être présentes au moment de la fusion.
+
+La CI s’exécute sur **toutes les PR vers `main`**, même si seuls des fichiers de documentation changent. Elle vérifie aussi que le HEAD courant de la cible est un ancêtre de la branche PR. La protection GitHub impose de rester à jour au moment de fusionner. La publication Pages n’a lieu qu’après un push résultant d’une fusion dans `main` ; une PR ne publie pas en production.
+
+## Récupérer l’Excel à jour
+
+Chaque exécution réussie fournit un artefact **`programme-excel`** dans GitHub Actions. Après fusion et déploiement, le même classeur est proposé à l’adresse du site `exports/programme.xlsx`. Il est exporté depuis les CSV courants, avec toutes les feuilles et colonnes ; la présentation originale du classeur importé n’est pas reproduite.
+
+Le script `scripts/export_cached.py` vérifie les données et le code d’export : **CSV modifiés ou exporteur modifié → nouvel Excel**. Un simple changement du site réutilise l’Excel en cache. Si GitHub évince le cache, l’export est régénéré. Publier l’artefact à chaque build ne signifie donc pas refaire l’export à chaque fois.
 
 ## Chatbot et recherche
 
@@ -91,7 +113,7 @@ L’import Excel dans le site permet une prévisualisation **locale**. Il ne pub
 - `.agents/skills/clair-publish/SKILL.md` explique la recherche, les vérifications et la publication.
 - `scripts/mcp_server.py` expose un **serveur MCP local stdio** : schéma, lecture, prévisualisation, application avec révision, export Excel. Voir [la configuration MCP](docs/ai.md).
 
-Ces guides sont dans le dépôt ; ils ne sont pas installés automatiquement dans tous les assistants. Une IA ayant le connecteur GitHub peut les lire et proposer des modifications. Un client MCP local compatible peut lancer le serveur. **GitHub Pages héberge le site statique, pas le processus MCP.** Aucun token GitHub n’est exposé dans le navigateur ; le MCP ne pousse pas de commits.
+**`AGENTS.md` est un guide lu par une IA ; ce n’est pas un outil MCP exécutable.** Les fichiers `SKILL.md` décrivent les procédures. Les outils réellement appelables sont définis dans `scripts/mcp_server.py`. Ces guides sont dans le dépôt ; ils ne sont pas installés automatiquement dans tous les assistants. Une IA ayant le connecteur GitHub peut les lire et proposer des modifications. Un client MCP local compatible peut lancer le serveur. **GitHub Pages héberge le site statique, pas le processus MCP.** Aucun token GitHub n’est exposé dans le navigateur ; le MCP ne pousse pas de commits.
 
 ## Où sont les fichiers ?
 
@@ -101,6 +123,7 @@ Ces guides sont dans le dépôt ; ils ne sont pas installés automatiquement dan
 - `data/normalized/`, `content/mesures/`, `content/sources/` : JSON et fiches générés, ne pas éditer à la main.
 - `documents/SRC-xxx/` : originaux facultatifs, une seule copie par source ; un texte/OCR est préféré au PDF si fourni.
 - `web/` : interface.
+- `build/exports/programme.xlsx` : Excel courant préparé pour les artefacts et le site, non édité à la main.
 
 Les originaux référencés par le classeur ne sont pas inclus automatiquement. La recherche porte sur les textes effectivement présents, complétés par les fichiers ajoutés dans `documents/`. Aucune URL n’est téléchargée automatiquement.
 
@@ -112,6 +135,7 @@ npm ci --onnxruntime-node-install-cuda=skip
 npm run prepare:data
 npm test
 npm run build
+python scripts/export_cached.py
 python -m http.server 8080 --directory dist
 ```
 
