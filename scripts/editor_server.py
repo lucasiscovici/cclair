@@ -20,6 +20,7 @@ import webbrowser
 import zipfile
 import dataset
 import prepare_data
+import mandates
 
 ROOT=Path(__file__).resolve().parents[1]
 MAX_BODY=20*1024*1024
@@ -37,12 +38,6 @@ class EditorError(ValueError):
 def _fold(value):
     return ''.join(c for c in unicodedata.normalize('NFD',str(value)).casefold() if not unicodedata.combining(c))
 
-def _source_relative(root):
-    path=dataset._source(root).resolve()
-    if not path.is_relative_to(root.resolve()/'data/source'):
-        raise EditorError('Le classeur source doit être situé dans data/source.','invalid_configuration')
-    return path.relative_to(root.resolve())
-
 def _copy_inputs(root,target,documents=False):
     """Copy only known dataset files; never credentials, Git data, or executable code."""
     (target/'config.json').write_bytes((root/'config.json').read_bytes())
@@ -53,15 +48,15 @@ def _copy_inputs(root,target,documents=False):
         src=root/name
         if src.exists():
             (target/name).parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(src,target/name)
-    relative=_source_relative(root);src=root/relative
-    if src.exists():
-        (target/relative).parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(src,target/relative)
-    if documents and (root/'documents').exists():shutil.copytree(root/'documents',target/'documents')
+    if documents:
+        for folder in ('documents','content'):
+            if (root/folder).exists():shutil.copytree(root/folder,target/folder)
 
 def _saved_data(root):
-    if (root/'data/csv/mesures.csv').exists():
-        data=dataset.read_csv(root);dataset._check_rows(data);return data
-    return dataset._normalize(dataset.read_workbook(dataset._source(root))[0])
+    data=dataset.read_csv(root);dataset._check_rows(data);return data
+
+def _has_changes(changes):
+    return any(bool(table.get(kind)) for table in changes.values() for kind in ('added','modified','deleted','renamed'))
 
 def _details(before,after):
     result=[]
@@ -75,10 +70,9 @@ def _details(before,after):
     return result
 
 class EditorService:
-    def __init__(self,root=ROOT,demo=False,assets_root=None):
+    def __init__(self,root=ROOT,demo=False,assets_root=None,token=None,mandate_id=None):
         self.root=Path(root).resolve();self.demo=bool(demo);self.assets_root=Path(assets_root or ROOT/'editor').resolve()
-        self.token=secrets.token_urlsafe(32);self.previews={};self._mutex=threading.RLock()
-        _source_relative(self.root)
+        self.token=token or secrets.token_urlsafe(32);self.mandate_id=mandate_id;self.previews={};self._mutex=threading.RLock()
 
     def _expire(self):
         now=time.monotonic()
@@ -91,19 +85,17 @@ class EditorService:
 
     def state(self):
         with self._mutex,dataset._lock(self.root):
-            data=_saved_data(self.root);pending={};pending_error=None
-            try:pending=dataset._plan(self.root)[2]
-            except ValueError as error:pending_error=str(error)
-            result={'revision':dataset.revision(self.root),'token':self.token,'demo':self.demo,
-              'tables':{slug:{'name':name,'key':dataset.KEYS[name],'fields':dataset._fields(name,data[name]),'required':required,'count':len(data[name])} for name,(slug,required) in dataset.SHEETS.items()},
-              'pending_input_changes':pending}
-            ledger=dataset._baseline(self.root);aliases=dataset._json(self.root/'data/aliases.json',{})
+            # Reconciliation is a projection here: no CSV, alias or ledger is written.
+            data,aliases,pending,retired=dataset._plan(self.root)
+            result={'revision':dataset.revision(self.root),'token':self.token,'demo':self.demo,'mandat':self.mandate_id,
+              'tables':{slug:{'name':name,'key':dataset.KEYS[name],'fields':dataset._fields(name,data[name],self.root),'required':required,'count':len(data[name])} for name,(slug,required) in dataset.SHEETS.items()},
+              'pending_input_changes':pending,'sync_required':_has_changes(pending)}
+            ledger={'retired':retired}
             for name,field in dataset.PRIMARY.items():
                 ids=set(ledger.get('retired',{}).get(name,[]))|set(aliases.get(name,{}))|set(aliases.get(name,{}).values())|{r[field] for r in data[name]}
                 numbers=[int(identifier.rsplit('-',1)[1]) for identifier in ids if isinstance(identifier,str) and re.fullmatch(dataset.ID_PATTERNS[field],identifier)]
                 prefix={'Mesures':'M','Sources':'SRC','Preuves':'P'}[name]
                 result['tables'][dataset.SHEETS[name][0]]['suggested_id']=f'{prefix}-{max(numbers,default=0)+1:03d}'
-            if pending_error:result['pending_input_error']=pending_error
             return result
 
     def rows(self,table,q='',page=1,page_size=40):
@@ -112,7 +104,7 @@ class EditorService:
         except (TypeError,ValueError):raise EditorError('Pagination invalide.')
         if page<1 or page_size<1 or page_size>200:raise EditorError('page doit être positive et page_size compris entre 1 et 200.')
         with self._mutex,dataset._lock(self.root):
-            rows=_saved_data(self.root)[name];query=_fold(q)
+            rows=dataset._plan(self.root)[0][name];query=_fold(q)
             selected=[r for r in rows if query in _fold(dataset.canonical(r))]
             return {'table':dataset.SHEETS[name][0],'rows':selected[(page-1)*page_size:page*page_size],
               'total':len(selected),'page':page,'page_size':page_size,'revision':dataset.revision(self.root)}
@@ -120,7 +112,7 @@ class EditorService:
     def related(self,table,id):
         name=dataset._table(table)
         with self._mutex,dataset._lock(self.root):
-            data=_saved_data(self.root);tables={}
+            data,aliases,_,_=dataset._plan(self.root);tables={};id=aliases.get(name,{}).get(id,id)
             if name=='Mesures':
                 for child in ('Bilan','Preuves','Citations','Par thématique'):
                     rows=[r for r in data[child] if r.get('ID mesure')==id]
@@ -148,50 +140,28 @@ class EditorService:
             self._check_revision(expected);_copy_inputs(self.root,target)
             self._check_revision(expected)
 
-    def _store_preview(self,stage,before,revision,result,kind='edit',excel=False):
+    def _store_preview(self,stage,before,revision,result,sync_only=False):
         self._check_revision(revision);self._expire()
         if len(self.previews)>=MAX_PREVIEWS:raise EditorError('Trop d’aperçus en attente. Réessayez après leur expiration.','preview_limit')
         after=_saved_data(stage);files={}
         for slug,_ in dataset.SHEETS.values():
             name=f'data/csv/{slug}.csv';files[name]=(stage/name).read_bytes()
         for name in ('data/input-state.json','data/aliases.json'):files[name]=(stage/name).read_bytes()
-        if excel:
-            name=str(_source_relative(stage));files[name]=(stage/name).read_bytes()
         key=secrets.token_urlsafe(24)
-        payload={**result,'applied':False,'preview_id':key,'revision':revision,'type':kind,
+        payload={**result,'applied':False,'preview_id':key,'revision':revision,'type':'sync' if sync_only else 'edit','mandat':self.mandate_id,
             'details':_details(before,after),'expires_in':PREVIEW_TTL}
         self.previews[key]={'expires_at':time.monotonic()+PREVIEW_TTL,'revision':revision,'files':files,'payload':copy.deepcopy(payload)}
         return copy.deepcopy(payload)
 
     def preview(self,operations,expected_revision):
-        if not isinstance(operations,list) or not operations or len(operations)>500:raise EditorError('Fournir entre 1 et 500 opérations.')
+        if not isinstance(operations,list) or len(operations)>500:raise EditorError('Fournir une liste de 0 à 500 opérations.')
         if any(not isinstance(op,dict) for op in operations):raise EditorError('Chaque opération doit être un objet JSON.')
         with self._mutex,tempfile.TemporaryDirectory(prefix='clair-preview-') as folder:
-            stage=Path(folder);self._snapshot(stage,expected_revision);before=_saved_data(stage)
+            stage=Path(folder);self._snapshot(stage,expected_revision);before=dataset.read_csv(stage)
             dry=dataset.apply_operations(copy.deepcopy(operations),apply=False,root=stage)
+            if not operations and not _has_changes(dry['pending_input_changes']):raise EditorError('Aucun changement de fichiers à synchroniser.','nothing_to_sync')
             dataset.apply_operations(copy.deepcopy(operations),apply=True,root=stage)
-            return self._store_preview(stage,before,expected_revision,dry)
-
-    def import_preview(self,blob,filename,expected_revision=None):
-        if not isinstance(blob,bytes) or not blob or len(blob)>MAX_BODY:raise EditorError('Le classeur doit faire entre 1 octet et 20 Mo.','invalid_upload')
-        if not isinstance(filename,str) or not filename.lower().endswith('.xlsx'):raise EditorError('Choisir un classeur .xlsx complet.','invalid_upload')
-        try:
-            with zipfile.ZipFile(io.BytesIO(blob)) as archive:
-                if len(archive.infolist())>10000 or sum(i.file_size for i in archive.infolist())>200*1024*1024:raise EditorError('Classeur décompressé trop volumineux.','invalid_upload')
-        except zipfile.BadZipFile:raise EditorError('Le fichier n’est pas un classeur .xlsx valide.','invalid_upload')
-        with self._mutex,tempfile.TemporaryDirectory(prefix='clair-import-') as folder:
-            stage=Path(folder);self._snapshot(stage,expected_revision);before=_saved_data(stage)
-            uploaded=stage/'upload.xlsx';uploaded.write_bytes(blob)
-            import openpyxl
-            try:
-                workbook=openpyxl.load_workbook(uploaded,read_only=True,data_only=True)
-                missing=[name for name in dataset.SHEETS if name not in workbook.sheetnames];workbook.close()
-            except Exception as error:raise EditorError('Impossible de lire ce classeur .xlsx.','invalid_upload') from error
-            if missing:raise EditorError('Importer le classeur complet avec les 7 feuilles. Feuilles absentes : '+', '.join(missing),'incomplete_workbook')
-            dry=dataset.import_excel(uploaded,apply=False,root=stage)
-            dataset.import_excel(uploaded,apply=True,root=stage)
-            dry.setdefault('pending_input_changes',{})
-            return self._store_preview(stage,before,expected_revision,dry,kind='import',excel=True)
+            return self._store_preview(stage,before,expected_revision,dry,sync_only=not operations)
 
     def apply(self,preview_id):
         with self._mutex,dataset._lock(self.root):
@@ -202,7 +172,7 @@ class EditorService:
             del self.previews[preview_id]
             result={**copy.deepcopy(preview['payload']),'applied':True,'revision':dataset.revision(self.root)}
             try:
-                generated,report=prepare_data.generate(dataset._source(self.root),self.root)
+                generated,report=prepare_data.generate(root=self.root)
                 changes=prepare_data.apply_generated(self.root,generated)
                 result.update(generated=True,generated_files={key:len(value) for key,value in changes.items()})
             except Exception as error:
@@ -211,20 +181,53 @@ class EditorService:
 
     def export_csv_zip(self):
         with self._mutex,dataset._lock(self.root):
+            # Export actual persisted rows only once their reconciliation was approved.
+            if _has_changes(dataset._plan(self.root)[2]):raise EditorError('Des changements de fichiers doivent être vérifiés et enregistrés dans l’éditeur avant l’export CSV.','sync_required',409)
             data=_saved_data(self.root);out=io.BytesIO()
             with zipfile.ZipFile(out,'w',compression=zipfile.ZIP_DEFLATED) as archive:
-                for path,blob in dataset._csv_bytes(data).items():archive.writestr(Path(path).name,blob)
+                for path,blob in dataset._csv_bytes(data,self.root).items():archive.writestr(Path(path).name,blob)
             return out.getvalue()
 
-    def export_xlsx(self):
-        with self._mutex,tempfile.TemporaryDirectory(prefix='clair-export-') as folder:
-            stage=Path(folder)
-            with dataset._lock(self.root):
-                _copy_inputs(self.root,stage);saved=_saved_data(stage)
-            # Export persisted CSV only, even if an external Excel import is pending.
-            dataset._save(stage,saved,dataset._json(stage/'data/aliases.json',{}),dataset._baseline(stage).get('retired',{}))
-            output=stage/'export.xlsx';dataset.export_excel(output,root=stage)
-            return output.read_bytes()
+
+class EditorRepository:
+    """Each request resolves its own mandate; tabs never share an active selection."""
+    def __init__(self,root=ROOT,demo=False,assets_root=None):
+        self.root=Path(root).resolve();self.demo=bool(demo);self.assets_root=Path(assets_root or ROOT/'editor').resolve()
+        self.token=secrets.token_urlsafe(32);self.services={};self._mutex=threading.RLock()
+
+    def catalog(self):
+        if (self.root/'mandats/index.json').is_file():result=mandates.catalog(self.root)
+        else:result={'version':1,'defaultMandat':None,'mandats':[],'legacy':(self.root/'data/csv').is_dir()}
+        return {**result,'token':self.token,'demo':self.demo}
+
+    def service(self,mandate_id=None):
+        with self._mutex:
+            if (self.root/'mandats/index.json').is_file():
+                if not mandate_id:raise EditorError('Choisissez un mandat pour cette opération.','mandat_required')
+                bundle=mandates.resolve(self.root,mandate_id)
+            else:
+                if mandate_id:raise EditorError('Mandat introuvable dans ce dossier.','unknown_mandat',404)
+                bundle=self.root
+            key=mandate_id or ''
+            if key not in self.services:self.services[key]=EditorService(bundle,self.demo,self.assets_root,self.token,mandate_id)
+            return self.services[key]
+
+    def create(self,metadata):
+        with self._mutex:
+            created=mandates.create_mandate(self.root,metadata)
+            return {'created':True,'mandat':created,'catalog':self.catalog()}
+
+
+def _copy_repository(root,target):
+    """Copy the catalog and every independent bundle for an isolated demo."""
+    if not (root/'mandats/index.json').is_file():
+        with dataset._lock(root):_copy_inputs(root,target,documents=True)
+        return
+    catalog=mandates.catalog(root);(target/'mandats').mkdir(parents=True)
+    for metadata in catalog['mandats']:
+        source=mandates.resolve(root,metadata['id']);destination=target/'mandats'/metadata['id'];destination.mkdir()
+        with dataset._lock(source):_copy_inputs(source,destination,documents=True)
+    (target/'mandats/index.json').write_text(json.dumps(catalog,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
 
 class EditorHTTPServer(ThreadingHTTPServer):
     daemon_threads=True
@@ -243,7 +246,7 @@ class EditorHandler(BaseHTTPRequestHandler):
         if origin and origin!=f'http://{host}':raise EditorError('Origine non autorisée.','forbidden_origin',403)
         if mutating:
             if origin!=f'http://{host}':raise EditorError('Origine locale requise.','forbidden_origin',403)
-            if not secrets.compare_digest(self.headers.get('X-Clair-Token',''),self.server.service.token):raise EditorError('Jeton de session invalide. Rechargez l’éditeur.','forbidden_token',403)
+            if not secrets.compare_digest(self.headers.get('X-Clair-Token',''),self.server.repository.token):raise EditorError('Jeton de session invalide. Rechargez l’éditeur.','forbidden_token',403)
     def _send(self,status,blob,content_type='application/json; charset=utf-8',filename=None,location=None):
         self.send_response(status);self.send_header('Content-Type',content_type);self.send_header('Content-Length',str(len(blob)))
         self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Cross-Origin-Resource-Policy','same-origin')
@@ -264,35 +267,41 @@ class EditorHandler(BaseHTTPRequestHandler):
         value=self.rfile.read(size)
         if len(value)!=size:raise EditorError('Requête incomplète.','invalid_body')
         return value
+    def _selected_service(self,query):
+        values=query.get('mandat',[])
+        if len(values)>1:raise EditorError('Un seul mandat peut être sélectionné.','invalid_mandat')
+        return self.server.repository.service(values[0] if values else None)
     def do_GET(self):
         try:
-            self._secure();url=urlsplit(self.path);query=parse_qs(url.query);get=lambda name,default='':query.get(name,[default])[0];service=self.server.service
+            self._secure();url=urlsplit(self.path);query=parse_qs(url.query,keep_blank_values=True);get=lambda name,default='':query.get(name,[default])[0];repository=self.server.repository
             if url.path=='/':self._send(302,b'',location='/editor/');return
             if url.path in STATIC:
-                filename,kind=STATIC[url.path];path=service.assets_root/filename
+                filename,kind=STATIC[url.path];path=repository.assets_root/filename
                 if not path.is_file() or path.is_symlink():raise EditorError('Interface locale introuvable.','not_found',404)
                 self._send(200,path.read_bytes(),kind);return
+            if url.path=='/api/mandats':self._json(200,repository.catalog());return
+            if url.path not in {'/api/state','/api/rows','/api/related','/api/export.csv.zip'}:raise EditorError('Ressource introuvable.','not_found',404)
+            service=self._selected_service(query)
             if url.path=='/api/state':self._json(200,service.state())
             elif url.path=='/api/rows':self._json(200,service.rows(get('table'),get('q'),get('page','1'),get('page_size','40')))
             elif url.path=='/api/related':self._json(200,service.related(get('table'),get('id')))
-            elif url.path=='/api/export.xlsx':self._send(200,service.export_xlsx(),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','programme.xlsx')
             elif url.path=='/api/export.csv.zip':self._send(200,service.export_csv_zip(),'application/zip','clair-csv.zip')
-            else:raise EditorError('Ressource introuvable.','not_found',404)
         except Exception as error:self._error(error)
     def do_POST(self):
         try:
-            self._secure(mutating=True);url=urlsplit(self.path);body=self._body();service=self.server.service
-            if url.path=='/api/import-preview':
-                query=parse_qs(url.query);result=service.import_preview(body,query.get('filename',[''])[0],self.headers.get('X-Clair-Revision'))
+            self._secure(mutating=True);url=urlsplit(self.path)
+            if url.path not in {'/api/mandats','/api/preview','/api/apply'}:raise EditorError('Ressource introuvable.','not_found',404)
+            body=self._body()
+            try:payload=json.loads(body)
+            except (ValueError,UnicodeError):raise EditorError('JSON invalide.','invalid_json')
+            if not isinstance(payload,dict):raise EditorError('Un objet JSON est requis.','invalid_json')
+            if url.path=='/api/mandats':result=self.server.repository.create(payload)
             else:
-                try:payload=json.loads(body)
-                except (ValueError,UnicodeError):raise EditorError('JSON invalide.','invalid_json')
-                if not isinstance(payload,dict):raise EditorError('Un objet JSON est requis.','invalid_json')
+                service=self._selected_service(parse_qs(url.query,keep_blank_values=True))
                 if url.path=='/api/preview':result=service.preview(payload.get('operations'),payload.get('expected_revision'))
-                elif url.path=='/api/apply':
+                else:
                     if set(payload)!={'preview_id'} or not isinstance(payload.get('preview_id'),str):raise EditorError('L’application attend uniquement preview_id.','invalid_request')
                     result=service.apply(payload['preview_id'])
-                else:raise EditorError('Ressource introuvable.','not_found',404)
             self._json(200,result)
         except Exception as error:self._error(error)
     def do_OPTIONS(self):self._json(403,{'error':'Les appels depuis un autre site ne sont pas autorisés.','code':'forbidden_origin'})
@@ -301,11 +310,11 @@ def make_server(root=ROOT,port=0,demo=False,assets_root=None):
     root=Path(root).resolve();temporary=None
     if demo:
         temporary=tempfile.TemporaryDirectory(prefix='clair-demo-');stage=Path(temporary.name)
-        with dataset._lock(root):_copy_inputs(root,stage,documents=True)
+        _copy_repository(root,stage)
         root=stage
     try:
-        service=EditorService(root,demo=demo,assets_root=assets_root)
-        server=EditorHTTPServer(('127.0.0.1',int(port)),EditorHandler);server.service=service;server.csrf_token=service.token;server._demo_tmp=temporary
+        repository=EditorRepository(root,demo=demo,assets_root=assets_root)
+        server=EditorHTTPServer(('127.0.0.1',int(port)),EditorHandler);server.repository=repository;server.csrf_token=repository.token;server._demo_tmp=temporary
         return server
     except Exception:
         if temporary:temporary.cleanup()

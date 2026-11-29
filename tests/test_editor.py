@@ -11,24 +11,17 @@ import unittest
 import urllib.parse
 import zipfile
 from pathlib import Path
-import openpyxl
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'scripts'))
 import dataset as ds
 import editor_server
+import mandates
 
-
-def workbook_bytes(rows):
-    workbook=openpyxl.Workbook();workbook.remove(workbook.active)
-    for name,items in rows.items():
-        sheet=workbook.create_sheet(name);fields=ds._fields(name,items);sheet.append(fields)
-        for item in items:sheet.append([item.get(field) for field in fields])
-    stream=io.BytesIO();workbook.save(stream);return stream.getvalue()
 
 
 def fixture(root):
-    (root/'config.json').write_text(json.dumps({'source':'data/source/programme.xlsx','example':False,'inputFormat':'csv'}))
+    (root/'config.json').write_text(json.dumps({'title':'Données de test','example':False}))
     rows={
       'Mesures':[
         {'ID mesure':'M-001','Mesure':'Élargir la télémédecine','Thématique':'Santé'},
@@ -45,7 +38,7 @@ def fixture(root):
         {'ID mesure':'M-002','ID source':'SRC-001','Citation exacte':'Une autre citation'}],
       'Méthode':[{'Rubrique':'Périmètre','Convention':'Conserver les réserves.'}],
       'Par thématique':[{'Thématique':'Santé','ID mesure':'M-001'},{'Thématique':'Éducation','ID mesure':'M-002'}]}
-    source=root/'data/source/programme.xlsx';source.parent.mkdir(parents=True);source.write_bytes(workbook_bytes(rows));ds.sync(root)
+    ds._save(root,ds._normalize(rows),{name:{} for name in ds.PRIMARY},{name:[] for name in ds.PRIMARY})
     return rows
 
 
@@ -63,7 +56,9 @@ class EditorHTTPTests(unittest.TestCase):
     def close_server(self):
         self.server.shutdown();self.server.server_close();self.thread.join(timeout=3)
 
-    def request(self,method,path,payload=None,headers=None,raw=None):
+    def request(self,method,path,payload=None,headers=None,raw=None,scoped=True):
+        if scoped and getattr(self,'mandate',None) and path.startswith('/api/') and not path.startswith('/api/mandats') and 'mandat=' not in path:
+            path+=('&' if '?' in path else '?')+urllib.parse.urlencode({'mandat':self.mandate})
         body=raw if raw is not None else (json.dumps(payload,ensure_ascii=False).encode() if payload is not None else None)
         defaults={}
         if method=='POST':
@@ -91,7 +86,7 @@ class EditorHTTPTests(unittest.TestCase):
     def apply(self,preview):return self.ok('POST','/api/apply',{'preview_id':preview['preview_id']})
 
     def protected_files(self):
-        return {str(p.relative_to(self.root)):p.read_bytes() for folder in ('data','content') for p in (self.root/folder).rglob('*') if p.is_file()}
+        return {str(p.relative_to(self.root)):p.read_bytes() for p in self.root.rglob('*') if p.is_file() and '.cache' not in p.parts}
 
     def update(self,id,title):return [{'action':'update','table':'mesures','id':id,'changes':{'Mesure':title}}]
 
@@ -125,7 +120,7 @@ class EditorHTTPTests(unittest.TestCase):
 
     def test_expired_preview_cannot_be_applied(self):
         preview=self.preview(self.update('M-001','Texte expiré'));before=self.protected_files()
-        self.server.service.previews[preview['preview_id']]['expires_at']=0
+        self.server.repository.service(getattr(self,'mandate',None)).previews[preview['preview_id']]['expires_at']=0
         status,result=self.request('POST','/api/apply',{'preview_id':preview['preview_id']})
         self.assertEqual(status,409,result);self.assertEqual(result['code'],'preview_expired');self.assertEqual(before,self.protected_files())
 
@@ -163,51 +158,28 @@ class EditorHTTPTests(unittest.TestCase):
         proof=self.rows('preuves')['rows'];self.assertEqual(len(proof),1);self.assertEqual(proof[0]['ID mesure'],'M-002');self.assertEqual(proof[0]['ID source'],'SRC-001')
         for name in ('bilans','citations','thematiques'):self.assertEqual(self.rows(name)['total'],1)
 
-    def test_excel_and_csv_zip_exports_keep_multiline_values(self):
+    def test_csv_zip_export_keeps_multiline_values_and_excludes_drafts(self):
         self.preview(self.update('M-001','Brouillon non appliqué'))
-        excel=self.ok('GET','/api/export.xlsx');workbook=openpyxl.load_workbook(io.BytesIO(excel),read_only=True,data_only=True)
-        self.assertEqual(set(workbook.sheetnames),set(self.data))
-        measures=list(workbook['Mesures'].values);self.assertEqual(measures[1][measures[0].index('Mesure')],self.data['Mesures'][0]['Mesure'])
-        sheet=list(workbook['Preuves'].values);headers=sheet[0]
-        self.assertEqual(sheet[1][headers.index('Fait établi')],self.data['Preuves'][0]['Fait établi']);workbook.close()
         archive=zipfile.ZipFile(io.BytesIO(self.ok('GET','/api/export.csv.zip')))
-        names=archive.namelist();self.assertEqual(len([n for n in names if n.endswith('.csv')]),7)
+        self.assertEqual(len(archive.namelist()),7)
         import csv
-        name=next(n for n in names if n.split('/')[-1]=='preuves.csv')
-        rows=list(csv.DictReader(io.StringIO(archive.read(name).decode('utf-8-sig')),delimiter=';'))
+        rows=list(csv.DictReader(io.StringIO(archive.read('preuves.csv').decode('utf-8-sig')),delimiter=';'))
         self.assertEqual(rows[0]['Fait établi'],self.data['Preuves'][0]['Fait établi'])
+        rows=list(csv.DictReader(io.StringIO(archive.read('mesures.csv').decode('utf-8-sig')),delimiter=';'))
+        self.assertEqual(rows[0]['Mesure'],self.data['Mesures'][0]['Mesure'])
 
-    def import_preview(self,rows,revision=None):
-        return self.request('POST','/api/import-preview?filename=nouveau.xlsx',raw=workbook_bytes(rows),headers={'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','X-Clair-Revision':revision or self.state()['revision']})
-
-    def test_complete_import_preview_and_apply(self):
-        updated=copy.deepcopy(self.data);updated['Mesures'][0]['Mesure']='Titre venant du classeur'
-        before=self.protected_files();status,preview=self.import_preview(updated);self.assertEqual(status,200,preview);self.assertEqual(before,self.protected_files())
-        self.assertEqual(preview['changes']['mesures']['modified'],['M-001']);self.apply(preview)
-        self.assertEqual(self.rows(query='M-001')['rows'][0]['Mesure'],'Titre venant du classeur')
-        self.assertEqual(self.rows('sources')['total'],2)
-
-    def test_import_requires_complete_workbook_and_current_revision(self):
-        incomplete=copy.deepcopy(self.data);del incomplete['Sources'];before=self.protected_files()
-        status,_=self.import_preview(incomplete);self.assertEqual(status,400);self.assertEqual(before,self.protected_files())
-        changed=copy.deepcopy(self.data);changed['Mesures'][0]['Mesure']='Import périmé';status,preview=self.import_preview(changed);self.assertEqual(status,200)
-        self.apply(self.preview(self.update('M-002','Mise à jour concurrente')));before=self.protected_files()
-        status,_=self.request('POST','/api/apply',{'preview_id':preview['preview_id']});self.assertEqual(status,409)
-        status,_=self.import_preview(changed,revision=preview['revision']);self.assertEqual(status,409)
-        self.assertEqual(before,self.protected_files())
+    def test_removed_workbook_routes_are_not_available(self):
+        for method,path in [('GET','/api/export.xlsx'),('POST','/api/import-preview?filename=anything.xlsx')]:
+            status,result=self.request(method,path,payload={} if method=='POST' else None)
+            self.assertEqual(status,404,result)
 
     def test_host_origin_token_and_path_boundaries(self):
         status,_=self.request('GET','/api/state',headers={'Host':'attacker.example'});self.assertEqual(status,403)
         payload={'operations':self.update('M-001','Titre malveillant'),'expected_revision':self.state()['revision']}
         for headers in ({'Origin':'https://attacker.example'},{'Origin':'null'},{'X-Clair-Token':'incorrect'},{'X-Clair-Token':''}):
             status,_=self.request('POST','/api/preview',payload,headers=headers);self.assertEqual(status,403,headers)
-        for path in ('/../config.json','/%2e%2e/config.json','/data/source/programme.xlsx','/api/export.xlsx?path=../../config.json'):
-            status,result=self.request('GET',path)
-            if path.startswith('/api/export.xlsx?'):
-                # Query parameters must never turn a fixed export endpoint into file access.
-                if status==200:self.assertTrue(result.startswith(b'PK'))
-                else:self.assertIn(status,(400,404))
-            else:self.assertIn(status,(400,403,404),path)
+        for path in ('/../config.json','/%2e%2e/config.json','/data/csv/mesures.csv','/api/export.xlsx?path=../../config.json'):
+            status,_=self.request('GET',path);self.assertIn(status,(400,403,404),path)
         self.assertEqual(self.rows(query='M-001')['rows'][0]['Mesure'],self.data['Mesures'][0]['Mesure'])
 
     def test_demo_applies_only_to_its_disposable_copy(self):
@@ -221,5 +193,111 @@ class EditorHTTPTests(unittest.TestCase):
             self.assertEqual(original,self.protected_files())
         finally:
             self.port=port;self.token=token;self.origin=origin;demo.shutdown();demo.server_close();thread.join(timeout=3)
+
+
+class MultiMandateHTTPTests(unittest.TestCase):
+    request=EditorHTTPTests.request
+    ok=EditorHTTPTests.ok
+    state=EditorHTTPTests.state
+    rows=EditorHTTPTests.rows
+    preview=EditorHTTPTests.preview
+    apply=EditorHTTPTests.apply
+    update=EditorHTTPTests.update
+    close_server=EditorHTTPTests.close_server
+    protected_files=EditorHTTPTests.protected_files
+
+    def metadata(self,id):return {'id':id,'title':id.title(),'person':'Personne '+id,'office':'Mairie','territory':'Ville de test','startYear':2020,'endYear':2026,'assessmentDate':'','description':''}
+
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup);self.root=Path(self.temp.name)
+        for id in ('mandat-a','mandat-b'):
+            mandates.create_mandate(self.root,self.metadata(id));bundle=mandates.resolve(self.root,id);fixture(bundle)
+            (bundle/'documents'/'note.txt').write_text('Document propre à '+id)
+        self.mandate='mandat-a';self.assets=self.root/'editor-assets';self.assets.mkdir();(self.assets/'index.html').write_text('<!doctype html><title>Test editor</title>')
+        self.server=editor_server.make_server(self.root,port=0,assets_root=self.assets);self.thread=threading.Thread(target=self.server.serve_forever,daemon=True);self.thread.start();self.addCleanup(self.close_server)
+        self.port=self.server.server_address[1];self.origin=f'http://127.0.0.1:{self.port}';self.token=self.ok('GET','/api/mandats')['token']
+
+    def test_catalog_and_explicit_selection(self):
+        catalog=self.ok('GET','/api/mandats');self.assertEqual(len(catalog['mandats']),2);self.assertEqual(catalog['defaultMandat'],'mandat-a')
+        status,result=self.request('GET','/api/state',scoped=False);self.assertEqual(status,400,result);self.assertEqual(result['code'],'mandat_required')
+        for value in ('../mandat-a','mandat-inconnu','/tmp','mandat-a/../../'):
+            status,_=self.request('GET','/api/state?'+urllib.parse.urlencode({'mandat':value}));self.assertEqual(status,400)
+        status,_=self.request('GET','/api/state?mandat=mandat-a&mandat=mandat-b');self.assertEqual(status,400)
+        self.assertEqual(self.state()['mandat'],'mandat-a')
+
+    def test_two_tabs_same_measure_id_keep_data_and_previews_isolated(self):
+        a=self.preview(self.update('M-001','Titre réservé au mandat A'))
+        self.mandate='mandat-b';b=self.preview(self.update('M-001','Titre réservé au mandat B'))
+        status,result=self.request('POST','/api/apply',{'preview_id':a['preview_id']});self.assertEqual(status,409);self.assertEqual(result['code'],'preview_expired')
+        self.apply(b);self.assertEqual(self.rows(query='M-001')['rows'][0]['Mesure'],'Titre réservé au mandat B')
+        self.mandate='mandat-a';self.apply(a);self.assertEqual(self.rows(query='M-001')['rows'][0]['Mesure'],'Titre réservé au mandat A')
+        self.mandate='mandat-b';self.assertEqual(self.rows(query='M-001')['rows'][0]['Mesure'],'Titre réservé au mandat B')
+        self.assertNotEqual(self.server.repository.service('mandat-a'),self.server.repository.service('mandat-b'))
+
+    def test_create_empty_mandate_then_add_first_measure_keeps_all_headers(self):
+        payload={**self.metadata('mandat-nouveau'),'endYear':None,'description':'Un nouveau périmètre'}
+        created=self.ok('POST','/api/mandats',payload);self.assertTrue(created['created']);self.assertEqual(created['mandat']['id'],'mandat-nouveau')
+        self.mandate='mandat-nouveau';state=self.state();self.assertEqual(len(state['tables']),7);self.assertTrue(all(t['count']==0 for t in state['tables'].values()))
+        self.assertIn('Sous-thème',state['tables']['mesures']['fields']);self.assertEqual(state['tables']['mesures']['suggested_id'],'M-001')
+        self.apply(self.preview([{'action':'add','table':'mesures','row':{'ID mesure':'M-001','Mesure':'Première mesure','Thématique':'Habitat','Sous-thème':'Logement'}}]))
+        self.assertEqual(self.rows()['rows'][0]['Sous-thème'],'Logement');self.assertIn('URL originale',self.state()['tables']['sources']['fields'])
+        self.mandate='mandat-a';self.assertEqual(self.rows()['total'],2)
+        status,_=self.request('POST','/api/mandats',payload);self.assertEqual(status,400)
+
+    def test_metadata_changes_invalidate_only_the_corresponding_mandate(self):
+        a=self.preview(self.update('M-001','Aperçu A'));self.mandate='mandat-b';b=self.preview(self.update('M-001','Aperçu B'))
+        index=mandates.catalog(self.root);index['mandats'][0]['description']='Périmètre révisé';(self.root/'mandats/index.json').write_text(json.dumps(index))
+        self.apply(b);self.mandate='mandat-a';status,result=self.request('POST','/api/apply',{'preview_id':a['preview_id']});self.assertEqual(status,409);self.assertEqual(result['code'],'stale_revision')
+
+    def test_catalog_creation_checks_origin_token_and_id(self):
+        for headers in ({'Origin':'https://example.org'},{'X-Clair-Token':'bad'}):
+            status,_=self.request('POST','/api/mandats',self.metadata('nouveau'),headers=headers);self.assertEqual(status,403)
+        status,_=self.request('POST','/api/mandats',self.metadata('../escape'));self.assertEqual(status,400)
+        self.assertEqual(len(self.ok('GET','/api/mandats')['mandats']),2)
+
+    def test_external_identifier_rename_projects_reads_then_syncs_without_cli(self):
+        bundle=mandates.resolve(self.root,'mandat-a');other=mandates.resolve(self.root,'mandat-b')
+        other_before={str(path.relative_to(other)):path.read_bytes() for path in other.rglob('*') if path.is_file() and '.cache' not in path.parts}
+        rows=ds.read_csv(bundle);rows['Mesures'][0]['ID mesure']='M-099'
+        (bundle/'data/csv/mesures.csv').write_bytes(ds._csv_bytes(rows,bundle)['data/csv/mesures.csv'])
+        before=self.protected_files();state=self.state()
+        self.assertTrue(state['sync_required']);self.assertEqual(state['pending_input_changes']['mesures']['renamed'],{'M-001':'M-099'})
+        self.assertEqual(self.rows(query='M-099')['rows'][0]['ID mesure'],'M-099')
+        related=self.ok('GET','/api/related?table=mesures&id=M-099')['tables']
+        for table in ('bilans','preuves','citations','thematiques'):
+            self.assertEqual(related[table]['count'],1);self.assertEqual(related[table]['rows'][0]['ID mesure'],'M-099')
+        self.assertEqual(ds.read_csv(bundle)['Preuves'][0]['ID mesure'],'M-001')
+        status,error=self.request('GET','/api/export.csv.zip');self.assertEqual(status,409);self.assertEqual(error['code'],'sync_required')
+        self.assertEqual(before,self.protected_files())
+        preview=self.preview([]);self.assertEqual(preview['type'],'sync');self.assertEqual(preview['revision'],state['revision'])
+        self.assertEqual(preview['pending_input_changes']['mesures']['renamed'],{'M-001':'M-099'})
+        proof=next(detail for detail in preview['details'] if detail['table']=='preuves' and detail['id']=='P-001')
+        self.assertIn({'field':'ID mesure','before':'M-001','after':'M-099'},proof['fields'])
+        self.assertEqual(before,self.protected_files());self.apply(preview)
+        self.assertFalse(self.state()['sync_required']);self.assertEqual(ds.read_csv(bundle)['Preuves'][0]['ID mesure'],'M-099')
+        self.assertEqual(json.loads((bundle/'data/aliases.json').read_text())['Mesures']['M-001'],'M-099')
+        self.assertTrue(self.ok('GET','/api/export.csv.zip').startswith(b'PK'))
+        self.assertEqual(other_before,{str(path.relative_to(other)):path.read_bytes() for path in other.rglob('*') if path.is_file() and '.cache' not in path.parts})
+
+    def test_sync_preview_still_checks_real_revision_and_can_include_an_edit(self):
+        bundle=mandates.resolve(self.root,'mandat-a');rows=ds.read_csv(bundle);rows['Mesures'][0]['ID mesure']='M-099'
+        (bundle/'data/csv/mesures.csv').write_bytes(ds._csv_bytes(rows,bundle)['data/csv/mesures.csv'])
+        pending=self.preview([]);edit=self.preview(self.update('M-099','Intitulé complété après rapprochement'));self.apply(edit)
+        status,result=self.request('POST','/api/apply',{'preview_id':pending['preview_id']});self.assertEqual(status,409);self.assertEqual(result['code'],'stale_revision')
+        self.assertEqual(self.rows(query='M-099')['rows'][0]['Mesure'],'Intitulé complété après rapprochement')
+        self.assertFalse(self.state()['sync_required'])
+        status,result=self.request('POST','/api/preview',{'operations':[],'expected_revision':self.state()['revision']});self.assertEqual(status,400);self.assertEqual(result['code'],'nothing_to_sync')
+
+    def test_demo_copies_all_mandates_documents_and_catalog_without_touching_original(self):
+        original=self.protected_files();demo=editor_server.make_server(self.root,port=0,demo=True,assets_root=self.assets);thread=threading.Thread(target=demo.serve_forever,daemon=True);thread.start()
+        port,token,origin=self.port,self.token,self.origin
+        try:
+            self.port=demo.server_address[1];self.origin=f'http://127.0.0.1:{self.port}';catalog=self.ok('GET','/api/mandats');self.token=catalog['token'];self.assertTrue(catalog['demo']);self.assertEqual(len(catalog['mandats']),2)
+            for id in ('mandat-a','mandat-b'):
+                self.mandate=id;self.apply(self.preview(self.update('M-001','Modification démo '+id)))
+                self.assertEqual((demo.repository.service(id).root/'documents/note.txt').read_text(),'Document propre à '+id)
+            self.ok('POST','/api/mandats',self.metadata('mandat-demo'));self.assertEqual(len(self.ok('GET','/api/mandats')['mandats']),3)
+            self.assertEqual(original,self.protected_files())
+        finally:self.port,self.token,self.origin=port,token,origin;demo.shutdown();demo.server_close();thread.join(timeout=3)
 
 if __name__=='__main__':unittest.main()

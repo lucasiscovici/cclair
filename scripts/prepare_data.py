@@ -1,4 +1,4 @@
-"""Convert the authoritative workbook into deterministic, validated records and readable files.
+"""Convert the authoritative CSV tables into deterministic, validated records and readable files.
 
 No network access, no inference and no invented verdicts. Generated paths are owned by
 this script. Hand-written documents belong under documents/, never under content/.
@@ -16,7 +16,6 @@ from datetime import date, datetime
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlparse
-import openpyxl
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT/'scripts') not in sys.path:sys.path.insert(0,str(ROOT/'scripts'))
@@ -45,53 +44,12 @@ def write_json(path, obj):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(obj, ensure_ascii=False, indent=2, allow_nan=False)+'\n', encoding='utf-8')
 
-def read_workbook(path,validate_links=True):
-    values = openpyxl.load_workbook(path, data_only=True, read_only=True)
-    formulas = openpyxl.load_workbook(path, data_only=False, read_only=True)
-    result, warnings = {}, []
-    for name, (_, required) in SHEETS.items():
-        if name not in values.sheetnames:
-            if name == 'Mesures': raise ValueError('Feuille obligatoire absente : Mesures')
-            warnings.append(f'Feuille absente : {name}')
-            result[name] = []
-            continue
-        rows = list(values[name].values)
-        header_idx = next((i for i,r in enumerate(rows) if all(k in [clean(c) for c in r] for k in required)), None)
-        if header_idx is None: raise ValueError(f'{name} : colonnes obligatoires absentes : {required}')
-        heads = [clean(c) for c in rows[header_idx]]
-        named = [h for h in heads if h]
-        if len(named) != len(set(named)): raise ValueError(f'{name} : en-têtes en double')
-        out=[]
-        formula_rows=list(formulas[name].iter_rows())
-        for rownum, row in enumerate(rows[header_idx+1:], header_idx+2):
-            if not any(v is not None for v in row): continue
-            item={str(k):clean(v) for k,v in zip(heads,row) if k}
-            if not item.get(required[0]): raise ValueError(f'{name}, ligne {rownum} : identifiant ou rubrique absent')
-            for col,cell in enumerate(formula_rows[rownum-1]):
-                if col < len(heads) and heads[col] and cell.data_type=='f' and row[col] is None:
-                    raise ValueError(f'{name}, {cell.coordinate} : formule sans valeur calculée. Enregistrer le classeur après recalcul.')
-            for field, pattern in ID_PATTERNS.items():
-                if field in item:
-                    value=item[field]
-                    if not isinstance(value,str) or not re.fullmatch(pattern,value):
-                        raise ValueError(f'{name}, ligne {rownum} : {field} invalide : {value!r}')
-            if name=='Mesures' and not item.get('Mesure'):
-                raise ValueError(f'{name}, ligne {rownum} : intitulé absent')
-            if name=='Citations' and not item.get('ID citation'):
-                item['ID citation']='C-'+digest(canonical(item))[:16]
-            out.append(item)
-        result[name]=sorted(out, key=lambda r:(str(r.get(required[0]) or ''),canonical(r)))
-    values.close(); formulas.close()
-    if validate_links:validate(result)
-    return result,warnings
-
 def validate(s):
     def unique(sheet,key):
         vals=[r[key] for r in s.get(sheet,[])]
         if len(vals)!=len(set(vals)): raise ValueError(f'{sheet} : {key} en double')
         return set(vals)
     measures=unique('Mesures','ID mesure')
-    if not measures: raise ValueError('Aucune mesure')
     sources=unique('Sources','ID source')
     proofs=unique('Preuves','ID preuve')
     unique('Bilan','ID mesure'); unique('Citations','ID citation')
@@ -180,11 +138,12 @@ def extract_documents(root,sources,warnings):
                       'url':source_link(sources[source_id]) or '', 'theme':'','verdict':''})
     return documents,manifest
 
-def generate(source,root):
-    if (root/'data/csv/mesures.csv').exists():
-        from dataset import read_csv, _check_rows
-        s=read_csv(root);_check_rows(s);warnings=[]
-    else:s,warnings=read_workbook(source)
+def generate(root=ROOT):
+    from dataset import read_csv, _check_rows
+    from mandates import metadata_for_bundle
+    root=Path(root)
+    s=read_csv(root);_check_rows(s);warnings=[]
+    mandate=metadata_for_bundle(root)
     aliases=json.loads((root/'data/aliases.json').read_text()) if (root/'data/aliases.json').exists() else {}
     config=json.loads((root/'config.json').read_text())
     source_map={r['ID source']:r for r in s['Sources']}
@@ -231,7 +190,7 @@ def generate(source,root):
         parts.extend(['## Mesures reliées', '\n'.join(f'- [{mid}](../mesures/{mid}.md)' for mid in ids) or 'Aucune mesure reliée.'])
         generated[f'content/sources/{sid}.md']='\n\n'.join(parts)+'\n'
     docs,doc_manifest=extract_documents(root,source_map,warnings);chunks.extend(docs)
-    if not doc_manifest:warnings.append('Aucun document original fourni : le RAG porte sur les textes contenus dans le classeur.')
+    if not doc_manifest:warnings.append('Aucun document original fourni : le RAG porte sur les textes contenus dans les CSV.')
     split=[]
     for c in chunks:
         pieces=split_passages(c['text'],900)
@@ -243,14 +202,15 @@ def generate(source,root):
         generated[f'data/normalized/{slug}.json']=json.dumps(s[name],ensure_ascii=False,indent=2)+'\n'
     generated['data/normalized/chunks.json']=json.dumps(chunks,ensure_ascii=False,indent=2)+'\n'
     config_source={k:v for k,v in config.items() if k!='embedding'}
-    version=digest(canonical({'sheets':s,'documents':doc_manifest,'config':config_source,'chunks':chunks,'aliases':aliases}))
-    report={'schemaVersion':1,'corpusVersion':version,'sourceFile':'data/source/programme.xlsx',
+    version=digest(canonical({'sheets':s,'documents':doc_manifest,'config':config_source,'chunks':chunks,'aliases':aliases,'mandate':mandate}))
+    report={'schemaVersion':1,'corpusVersion':version,'sourceFiles':[f'data/csv/{slug}.csv' for slug,_ in SHEETS.values()],
       'sourceSha256':digest(canonical(s)),'example':bool(config['example']),
       'counts':{slug:len(s[name]) for name,(slug,_) in SHEETS.items()},'chunks':len(chunks),
       'documents':doc_manifest,'warnings':warnings}
+    if mandate:report.update({'mandateId':mandate['id'],'mandate':mandate})
     generated['data/normalized/manifest.json']=json.dumps(report,ensure_ascii=False,indent=2)+'\n'
     # Site compatibility projection, not a second manually maintained source.
-    generated['data/normalized/site.json']=json.dumps({'name':source.name,'corpusVersion':version,'example':bool(config['example']),'aliases':aliases,'sheets':s},ensure_ascii=False,separators=(',',':'))+'\n'
+    generated['data/normalized/site.json']=json.dumps({'name':config.get('title','Clair'),'corpusVersion':version,'example':bool(config['example']),'aliases':aliases,'sheets':s,**({'mandateId':mandate['id'],'mandate':mandate} if mandate else {})},ensure_ascii=False,separators=(',',':'))+'\n'
     return generated,report
 
 def apply_generated(root,files):
@@ -269,20 +229,23 @@ def apply_generated(root,files):
     return changes
 
 def main():
-    ap=argparse.ArgumentParser();ap.add_argument('--check',action='store_true');args=ap.parse_args()
-    cfg=json.loads((ROOT/'config.json').read_text());source=ROOT/cfg['source']
-    if not args.check:
-        from dataset import sync
-        sync(ROOT)
-    files,report=generate(source,ROOT)  # all validation happens before any output is changed
-    existing={str(p.relative_to(ROOT)) for top in ['data/normalized','content/mesures','content/sources'] for p in (ROOT/top).rglob('*') if p.is_file()}
-    if args.check:
-        mismatch=[name for name,text in files.items() if not (ROOT/name).exists() or (ROOT/name).read_text(encoding='utf-8')!=text]
-        mismatch.extend(sorted(existing-set(files)))
-        if mismatch:raise SystemExit('Fichiers générés à mettre à jour : '+', '.join(mismatch[:15]))
-        print('Données générées à jour.');return
-    changes=apply_generated(ROOT,files)
-    report['files']={k:len(v) for k,v in changes.items()}
-    print(json.dumps(report,ensure_ascii=False,indent=2))
+    from mandates import list_mandates, resolve
+    from dataset import sync
+    ap=argparse.ArgumentParser();ap.add_argument('--check',action='store_true');ap.add_argument('--mandat');args=ap.parse_args()
+    ids=[args.mandat] if args.mandat else [item['id'] for item in list_mandates(ROOT)] or [None]
+    reports=[]
+    for mandate_id in ids:
+        root=resolve(ROOT,mandate_id)
+        if not args.check:sync(root)
+        files,report=generate(root)
+        existing={str(p.relative_to(root)) for top in ['data/normalized','content/mesures','content/sources'] for p in (root/top).rglob('*') if p.is_file()}
+        if args.check:
+            mismatch=[name for name,text in files.items() if not (root/name).exists() or (root/name).read_text(encoding='utf-8')!=text]
+            mismatch.extend(sorted(existing-set(files)))
+            if mismatch:raise SystemExit(f'{mandate_id or "Données"} — fichiers générés à mettre à jour : '+', '.join(mismatch[:15]))
+        else:
+            changes=apply_generated(root,files)
+            report['files']={k:len(v) for k,v in changes.items()};reports.append(report)
+    print('Données générées à jour.' if args.check else json.dumps(reports,ensure_ascii=False,indent=2))
 
 if __name__=='__main__':main()

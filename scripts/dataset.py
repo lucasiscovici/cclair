@@ -3,17 +3,18 @@ from __future__ import annotations
 import copy, csv, hashlib, io, json, re, os, tempfile
 from pathlib import Path
 from contextlib import contextmanager
-from prepare_data import ROOT, SHEETS, ID_PATTERNS, canonical, clean, digest, validate, read_workbook
+from prepare_data import ROOT, SHEETS, ID_PATTERNS, canonical, clean, digest, validate
 
 PRIMARY={'Mesures':'ID mesure','Sources':'ID source','Preuves':'ID preuve'}
 KEYS={**PRIMARY,'Bilan':'ID mesure','Citations':'ID citation','Méthode':'Rubrique','Par thématique':'Thématique|ID mesure'}
 
 def _json(path,default):return json.loads(path.read_text(encoding='utf-8')) if path.exists() else copy.deepcopy(default)
-def _source(root):return root/_json(root/'config.json',{'source':'data/source/programme.xlsx'})['source']
 def _sha(path):return hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
 def _csv_hash(root):return digest(canonical({slug:_sha(root/'data/csv'/f'{slug}.csv') for slug,_ in SHEETS.values()}))
 def revision(root=ROOT):
-    root=Path(root);return digest(canonical({'csv':_csv_hash(root),'excel':_sha(_source(root)),'aliases':_sha(root/'data/aliases.json')}))
+    root=Path(root)
+    from mandates import metadata_for_bundle
+    return digest(canonical({'csv':_csv_hash(root),'aliases':_sha(root/'data/aliases.json'),'config':_sha(root/'config.json'),'mandate':metadata_for_bundle(root)}))
 def _table(table):
     for name,(slug,_) in SHEETS.items():
         if table in (name,slug):return name
@@ -34,7 +35,7 @@ def read_csv(root=ROOT):
     root=Path(root);data={}
     for name,(slug,required) in SHEETS.items():
         path=root/'data/csv'/f'{slug}.csv'
-        if not path.exists():raise ValueError(f'CSV absent : {path.name}. Restaurer le fichier ou importer un classeur complet.')
+        if not path.exists():raise ValueError(f'CSV absent : {path.name}. Restaurer le fichier CSV manquant.')
         with path.open(encoding='utf-8-sig',newline='') as f:
             reader=csv.DictReader(f,delimiter=';');heads=reader.fieldnames or []
             if len(heads)!=len(set(heads)) or not all(k in heads for k in required):raise ValueError(f'{slug} : colonnes manquantes ou en double')
@@ -45,17 +46,23 @@ def read_csv(root=ROOT):
             data[name]=rows
     return _normalize(data)
 
-def _fields(name,rows):
+def _fields(name,rows,root=None):
     fields=list(SHEETS[name][1])
+    if root is not None:
+        path=Path(root)/'data/csv'/f'{SHEETS[name][0]}.csv'
+        if path.is_file():
+            with path.open(encoding='utf-8-sig',newline='') as stream:
+                for field in next(csv.reader(stream,delimiter=';'),[]):
+                    if field not in fields:fields.append(field)
     for r in rows:
         for k in r:
             if k not in fields:fields.append(k)
     return fields
 
-def _csv_bytes(data):
+def _csv_bytes(data,root=None):
     files={}
     for name,(slug,_) in SHEETS.items():
-        stream=io.StringIO(newline='');fields=_fields(name,data[name]);writer=csv.DictWriter(stream,fieldnames=fields,delimiter=';',lineterminator='\n')
+        stream=io.StringIO(newline='');fields=_fields(name,data[name],root);writer=csv.DictWriter(stream,fieldnames=fields,delimiter=';',lineterminator='\n')
         writer.writeheader();writer.writerows(data[name]);files[f'data/csv/{slug}.csv']=stream.getvalue().encode('utf-8')
     return files
 
@@ -160,25 +167,17 @@ def _transaction(root,files):
     finally:
         for path in staged.values():path.unlink(missing_ok=True)
 
-def _plan(root,forced=None):
-    baseline=_baseline(root);source=_source(root);have_csv=(root/'data/csv/mesures.csv').exists()
-    xhash=_sha(source);excel_changed=baseline.get('excelSha256') not in (None,xhash)
-    csv_changed=have_csv and baseline.get('csvSha256') not in (None,_csv_hash(root))
-    if forced is not None:data=forced
-    elif excel_changed and csv_changed:raise ValueError('Conflit : Excel et CSV ont changé. Choisir explicitement un import Excel ou conserver les CSV avant de publier.')
-    elif not have_csv or excel_changed:data=read_workbook(source,validate_links=False)[0]
-    else:data=read_csv(root)
-    data,aliases,changes,retired=reconcile(data,baseline,_json(root/'data/aliases.json',{}))
-    return data,aliases,changes,retired
+def _plan(root):
+    baseline=_baseline(root)
+    return reconcile(read_csv(root),baseline,_json(root/'data/aliases.json',{}))
 
-def _save(root,data,aliases,retired,excel_bytes=None):
-    files=_csv_bytes(data)
-    state={'version':1,'excelSha256':hashlib.sha256(excel_bytes).hexdigest() if excel_bytes is not None else _sha(_source(root)),
+def _save(root,data,aliases,retired):
+    files=_csv_bytes(data,root)
+    state={'version':2,
            'csvSha256':digest(canonical({slug:hashlib.sha256(files[f'data/csv/{slug}.csv']).hexdigest() for slug,_ in SHEETS.values()})),
            'rows':_snapshot(data),'retired':retired}
     files['data/input-state.json']=(json.dumps(state,ensure_ascii=False,indent=2)+'\n').encode()
     files['data/aliases.json']=(json.dumps(aliases,ensure_ascii=False,indent=2)+'\n').encode()
-    if excel_bytes is not None:files[str(_source(root).relative_to(root))]=excel_bytes
     _transaction(root,files)
 
 def sync(root=ROOT):
@@ -189,7 +188,7 @@ def sync(root=ROOT):
 
 def schema(root=ROOT):
     root=Path(root);data=_plan(root)[0]
-    return {'revision':revision(root),'tables':{slug:{'name':name,'key':KEYS[name],'fields':_fields(name,data[name]),'required':required} for name,(slug,required) in SHEETS.items()}}
+    return {'revision':revision(root),'tables':{slug:{'name':name,'key':KEYS[name],'fields':_fields(name,data[name],root),'required':required} for name,(slug,required) in SHEETS.items()}}
 def get_rows(table,query='',limit=50,root=ROOT):
     root=Path(root);name=_table(table);rows=_plan(root)[0][name];query=query.casefold()
     selected=[r for r in rows if query in canonical(r).casefold()]
@@ -204,7 +203,7 @@ def apply_operations(operations,apply=False,expected_revision=None,root=ROOT):
         for op in operations:
             name=_table(op['table']);rows=data[name];action=op['action'];key=op.get('id')
             if action=='add':
-                row=copy.deepcopy(op['row']);known=set(_fields(name,rows))
+                row=copy.deepcopy(op['row']);known=set(_fields(name,rows,root))
                 if set(row)-known:raise ValueError(f'{name} : colonnes inconnues : {sorted(set(row)-known)}')
                 rows.append(row)
             else:
@@ -212,7 +211,7 @@ def apply_operations(operations,apply=False,expected_revision=None,root=ROOT):
                 if len(found)!=1:raise ValueError(f'{name} : clé introuvable ou ambiguë : {key}')
                 row=found[0]
                 if action=='update':
-                    changes=op['changes'];known=set(_fields(name,rows))
+                    changes=op['changes'];known=set(_fields(name,rows,root))
                     if set(changes)-known:raise ValueError(f'{name} : colonnes inconnues : {sorted(set(changes)-known)}')
                     row.update(changes)
                 elif action=='delete':
@@ -224,28 +223,3 @@ def apply_operations(operations,apply=False,expected_revision=None,root=ROOT):
         data,aliases,changes,retired=reconcile(data,base,aliases)
         if apply:_save(root,data,aliases,retired)
         return {'applied':bool(apply),'revision':revision(root),'changes':changes,'aliases':aliases,'pending_input_changes':pending}
-
-def import_excel(path,apply=False,root=ROOT):
-    root=Path(root);path=Path(path)
-    with _lock(root):
-        rows=read_workbook(path,validate_links=False)[0]
-        data,aliases,changes,retired=_plan(root,forced=rows)
-        if apply:_save(root,data,aliases,retired,path.read_bytes())
-        return {'applied':bool(apply),'revision':revision(root),'changes':changes,'aliases':aliases}
-
-def export_excel(path,root=ROOT):
-    import openpyxl
-    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
-    root=Path(root);path=Path(path);data=_plan(root)[0];w=openpyxl.Workbook();w.remove(w.active)
-    for name,rows in data.items():
-        sheet=w.create_sheet(name);fields=_fields(name,rows);sheet.append(fields)
-        for row in rows:
-            # Explicit string cells preserve values (including leading '='), never formulas.
-            for col,field in enumerate(fields,1):
-                cell=sheet.cell(sheet.max_row+1 if col==1 else rownum,col)
-                if col==1:rownum=cell.row
-                value=row.get(field)
-                if value is not None:cell.value=value;cell.data_type='s'
-        sheet.freeze_panes='A2';sheet.auto_filter.ref=sheet.dimensions
-    path.parent.mkdir(parents=True,exist_ok=True);w.save(path)
-    return {'path':str(path),'counts':{SHEETS[n][0]:len(r) for n,r in data.items()},'revision':revision(root)}

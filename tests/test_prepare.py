@@ -3,10 +3,12 @@ import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
-import openpyxl
+import json
 
 spec=importlib.util.spec_from_file_location('prepare',Path(__file__).resolve().parents[1]/'scripts/prepare_data.py')
 prepare=importlib.util.module_from_spec(spec);spec.loader.exec_module(prepare)
+import dataset
+from mandates import resolve
 
 class ConversionTests(unittest.TestCase):
     @classmethod
@@ -18,7 +20,7 @@ class ConversionTests(unittest.TestCase):
           'Bilan':[{'ID mesure':'M-001','Preuves retenues':'P-001'}],
           'Citations':[],'Par thématique':[]}
     def test_relations(self):
-        actual,_=prepare.read_workbook(prepare.ROOT/'data/source/programme.xlsx');prepare.validate(actual)
+        actual=dataset.read_csv(resolve(prepare.ROOT));prepare.validate(actual)
     def test_duplicate_fails(self):
         data=copy.deepcopy(self.data);data['Mesures'].append(copy.deepcopy(data['Mesures'][0]))
         with self.assertRaisesRegex(ValueError,'double'):prepare.validate(data)
@@ -29,19 +31,20 @@ class ConversionTests(unittest.TestCase):
         data=copy.deepcopy(self.data);data['Bilan'][0]['Preuves retenues']=next(p['ID preuve'] for p in data['Preuves'] if p['ID mesure']!=data['Bilan'][0]['ID mesure'])
         with self.assertRaisesRegex(ValueError,'autre mesure'):prepare.validate(data)
     def test_reproducible_generation(self):
-        first,_=prepare.generate(prepare.ROOT/'data/source/programme.xlsx',prepare.ROOT)
-        second,_=prepare.generate(prepare.ROOT/'data/source/programme.xlsx',prepare.ROOT)
+        first,_=prepare.generate(resolve(prepare.ROOT))
+        second,_=prepare.generate(resolve(prepare.ROOT))
         self.assertEqual(first,second)
     def test_chunk_limit(self):
         text='Une information importante. '*100
         chunks=prepare.split_passages(text,900)
         self.assertTrue(all(len(c)<=900 for c in chunks))
         self.assertEqual(' '.join(chunks),' '.join(text.split()))
-    def test_input_formula_without_cache_fails(self):
+    def test_csv_literal_formula_is_text(self):
         with tempfile.TemporaryDirectory() as folder:
-            p=Path(folder)/'test.xlsx';w=openpyxl.Workbook();s=w.active;s.title='Mesures'
-            s.append(['ID mesure','Mesure','Thématique','Valeur cible']);s.append(['M-001','Mesure','Santé','=1+1']);w.save(p)
-            with self.assertRaisesRegex(ValueError,'formule sans valeur'):prepare.read_workbook(p)
+            root=Path(folder);rows={name:[] for name in prepare.SHEETS}
+            rows['Mesures']=[{'ID mesure':'M-001','Mesure':'=1+1','Thématique':'Santé'}]
+            dataset._transaction(root,dataset._csv_bytes(rows))
+            self.assertEqual(dataset.read_csv(root)['Mesures'][0]['Mesure'],'=1+1')
 
     def test_add_modify_delete_and_noop(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -61,14 +64,25 @@ class ConversionTests(unittest.TestCase):
         data['Mesures']=[m for m in data['Mesures'] if m['ID mesure']!=mid]
         with self.assertRaisesRegex(ValueError,'mesure inconnue'):prepare.validate(data)
 
-    def test_workbook_order_does_not_change_records(self):
+    def test_csv_order_does_not_change_records(self):
         with tempfile.TemporaryDirectory() as folder:
-            def workbook(path,rows):
-                w=openpyxl.Workbook();s=w.active;s.title='Mesures';s.append(['ID mesure','Mesure','Thématique'])
-                for r in rows:s.append(r)
-                w.save(path)
-            rows=[['M-002','Deuxième','Santé'],['M-001','Première','École']]
-            a=Path(folder)/'a.xlsx';b=Path(folder)/'b.xlsx';workbook(a,rows);workbook(b,list(reversed(rows)))
-            self.assertEqual(prepare.read_workbook(a)[0],prepare.read_workbook(b)[0])
+            root=Path(folder);rows={name:[] for name in prepare.SHEETS}
+            rows['Mesures']=[{'ID mesure':'M-002','Mesure':'Deuxième','Thématique':'Santé'},{'ID mesure':'M-001','Mesure':'Première','Thématique':'École'}]
+            dataset._transaction(root,dataset._csv_bytes(rows));first=dataset.read_csv(root)
+            rows['Mesures'].reverse();dataset._transaction(root,dataset._csv_bytes(rows))
+            self.assertEqual(first,dataset.read_csv(root))
+
+    def test_empty_dataset_is_valid_but_orphans_fail(self):
+        rows={name:[] for name in prepare.SHEETS};prepare.validate(rows)
+        rows['Preuves']=[{'ID preuve':'P-001','ID mesure':'M-001','ID source':'SRC-001'}]
+        with self.assertRaisesRegex(ValueError,'mesure inconnue'):prepare.validate(rows)
+
+    def test_mandate_metadata_in_generated_files(self):
+        files,report=prepare.generate(resolve(prepare.ROOT))
+        self.assertEqual(report['mandateId'],'emmanuel-macron-2017-2022')
+        site=json.loads(files['data/normalized/site.json'])
+        self.assertEqual(site['mandateId'],report['mandateId'])
+        self.assertEqual(len(report['sourceFiles']),7)
+        self.assertNotIn('sourceFile',report)
 
 if __name__=='__main__':unittest.main()

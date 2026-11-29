@@ -1,25 +1,23 @@
 ---
 name: clair-publish
-description: Modifier, tester et publier le site Clair et sa recherche sémantique/hybride depuis le dépôt GitHub cclerc. Utiliser pour un changement de code, de filtres, du chatbot contextuel, du modèle d’embeddings ou du workflow GitHub Pages.
+description: Modifier, tester et publier le site Clair et sa recherche sémantique ou hybride depuis le dépôt GitHub cclerc. Utiliser pour le sélecteur de mandat, les filtres, le chatbot contextuel, les embeddings et le workflow GitHub Pages.
 ---
 
 # Publier Clair
 
-1. Lire `AGENTS.md`, `package.json`, `config.json` et `.github/workflows/publish.yml`. Vérifier `git status` et le HEAD distant avant toute écriture ; préserver le travail existant. Travailler dans une branche dédiée, jamais directement sur `main`.
-2. Pour les données, suivre `clair-data`. Pour l’interface, modifier `web/`. Ne pas modifier à la main `dist/`, les index ou les fiches générées.
-3. Exécuter `python scripts/data_cli.py sync`, `npm run prepare:data` et `npm test`, puis le build sémantique/hybride défini dans `package.json`. Préparer `build/exports/programme.xlsx` avec `python scripts/export_cached.py`. Réutiliser `.cache/` : les embeddings dépendent du texte/modèle, l’Excel des CSV/exporteur. Committer dans la branche les CSV, état, alias, JSON et fiches modifiés par la préparation ; la CI exige que ces sorties soient déjà cohérentes.
-4. Vérifier que l’index publié et les données ont la même version de corpus. Tester une recherche sémantique, une hybride, une question sans résultat et le contexte de mesure/filtres. Ne jamais annoncer la génération Chrome comme testée si seule la recherche a fonctionné.
-5. Examiner le diff et ouvrir une PR vers `main`. Vérifier que la branche contient la dernière version de sa cible ; si elle avance, rebaser et relancer la CI. Obtenir deux revues approuvées et le contrôle `clair-validation` réussi avant toute fusion. S’arrêter avant de fusionner tant que ces conditions manquent ; ne pas s’auto-approuver ni contourner la protection.
-6. Effectuer uniquement la fusion par rebase autorisée. Le push issu de cette fusion déclenche le déploiement ; vérifier les jobs et l’URL retournée. Une PR ne déploie jamais en production.
+1. Lire `AGENTS.md`, `package.json`, `config.json`, `mandats/index.json` et `.github/workflows/publish.yml`. Vérifier `git status` et le HEAD distant ; préserver le travail existant. Travailler dans une branche dédiée, jamais directement sur `main`.
+2. Pour les données, suivre `clair-data`. Modifier `web/` pour la consultation et `editor/` pour l’éditeur local. Ne pas éditer manuellement `dist/`, les index, ni les JSON et fiches générés des mandats.
+3. Exécuter `python scripts/data_cli.py sync`, `npm run prepare:data`, `npm test`, puis `npm run build`. Vérifier tous les mandats du catalogue. Réutiliser le cache de vecteurs : il dépend du texte et du modèle. Committer le catalogue et les CSV, état, alias, JSON et fiches modifiés par la préparation ; la CI exige des sorties cohérentes.
+4. Vérifier la version de corpus des index et données de chaque mandat. Tester une recherche sémantique, une hybride, une sélection vide, une question contextuelle et un changement de mandat. Vérifier que `M-001` dans un corpus ne récupère ni résultats, favoris, citations ni conversation d’un autre. Ne pas annoncer la génération Chrome comme testée si seule la recherche fonctionne.
+5. Examiner le diff et ouvrir une PR vers `main`. Vérifier que la branche contient la dernière version de sa cible ; si elle avance, rebaser et relancer la CI. Exiger deux revues approuvées et `clair-validation` réussi avant fusion. S’arrêter tant que ces conditions manquent ; ne pas s’auto-approuver ni contourner les protections.
+6. Effectuer uniquement la fusion par rebase autorisée. Le push issu de cette fusion déclenche le déploiement ; vérifier les jobs et l’URL retournée. Une PR ne publie pas en production. L’exception de contournement réservée au propriétaire est uniquement manuelle ; les agents ne l’utilisent pas à sa place.
 
 ## Règles techniques
 
-- GitHub Pages sert des fichiers statiques. Le RAG fonctionne dans le navigateur ; le MCP d’édition fonctionne localement dans un client compatible stdio.
-- Ne pas ajouter de token GitHub, clé API ou mot de passe au code navigateur ou au dépôt.
-- En cas de changements distants, relire le nouveau HEAD avant de rebaser les modifications. Ne jamais forcer `main`. La CI n’effectue aucun commit/push et fonctionne avec `contents: read` ; elle refuse les sorties générées périmées.
-- Exécuter le contrôle sur toutes les PR vers `main`, sans filtre de chemins qui laisserait une vérification requise absente. Conserver la vérification explicite de l’ascendance de la cible courante et la protection GitHub qui exige une branche à jour au moment de fusionner.
-- Fournir l’artefact Excel de chaque build réussi ; sa présence n’implique pas une régénération si le cache correspond déjà aux données. Publier cet export dans `dist/exports/programme.xlsx` seulement avec la version fusionnée.
-- Le modèle, sa révision, sa dimension, son pooling et ses préfixes sont une seule configuration partagée entre préparation et recherche. Un changement de modèle invalide le cache correspondant.
-- La recherche filtrée doit exclure les mesures hors contexte avant de sélectionner les passages. Le chatbot doit montrer son contexte et conserver les limites du bilan avec les extraits.
-- Les valeurs multiples d’un même filtre s’unissent ; les familles de filtres se cumulent. Vérifier les résultats vides sans élargir silencieusement le contexte.
-- Conserver un repli explicite par mots-clés lorsque le modèle local n’est pas disponible ; ne pas appeler cette recherche « sémantique ».
+- Servir des fichiers statiques sur GitHub Pages. Exécuter le RAG dans le navigateur ; garder le MCP et l’éditeur sur la machine locale. Ne pas ajouter de token GitHub, clé API ou mot de passe au code public.
+- Relire la cible distante avant le rebase ; ne jamais forcer `main`. Garder la CI sans commit/push, avec `contents: read` pour la validation. Refuser les sorties générées périmées.
+- Exécuter le contrôle sur toutes les PR vers `main`, sans filtre de chemins. Conserver le contrôle d’ascendance de la cible courante et la protection exigeant une branche à jour lors de la fusion.
+- Maintenir une configuration partagée pour le modèle, sa révision, sa dimension, son pooling et ses préfixes. Un changement de modèle invalide le cache correspondant.
+- Restreindre les candidats au mandat et aux filtres avant classement. Montrer le contexte du chatbot ; conserver les réserves avec les extraits. Une même famille de filtre combine ses valeurs par OU, plusieurs familles par ET.
+- Ne pas élargir silencieusement une sélection vide, mélanger les historiques de mandats ou comparer automatiquement leurs taux. Conserver un repli explicite par mots-clés sans le présenter comme une recherche sémantique.
+- Exporter uniquement les CSV enregistrés du mandat sélectionné, avec un nom d’archive contextualisé. Ne pas publier les brouillons de l’éditeur.

@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {createIndex,restoreIndex,serializeIndex,retrieve,validCitationIds} from '../web/search-core.mjs';
-const chunks=JSON.parse(fs.readFileSync(new URL('../data/normalized/chunks.json',import.meta.url),'utf8'));
+const catalog=JSON.parse(fs.readFileSync(new URL('../mandats/index.json',import.meta.url),'utf8'));
+const chunks=JSON.parse(fs.readFileSync(new URL('../mandats/'+catalog.defaultMandat+'/data/normalized/chunks.json',import.meta.url),'utf8'));
 const db=createIndex(chunks);
 test('Exact measure identifier retrieves the requested measure',()=>assert.ok(retrieve(db,chunks.find(c=>c.measureId).measureId).some(h=>h.document.measureId===chunks.find(c=>c.measureId).measureId)));
 test('French search handles accented words',()=>{const sample=createIndex([{...chunks[0],id:'accent-test',text:'Développer la télémédecine',title:'Santé'}]);assert.ok(retrieve(sample,'télémédecine').some(h=>h.id==='accent-test'))});
@@ -44,3 +45,12 @@ test('A source document is included only in the context of linked measures',()=>
  assert.ok(retrieve(createIndex(items),'rapport',{measureIds:['M-1']}).some(h=>h.id==='doc'));
  assert.equal(retrieve(createIndex(items),'rapport',{measureIds:['M-2']}).length,0);
 });
+
+test('Separate mandate indexes isolate identical measure and proof IDs in every retrieval mode',()=>{
+ const a=createIndex([{...chunks[0],id:'P-001',measureId:'M-001',title:'Mandat A',text:'Bibliothèque municipale alpha'}],[[1,0,0]],3);
+ const b=createIndex([{...chunks[0],id:'P-001',measureId:'M-001',title:'Mandat B',text:'Bibliothèque municipale beta'}],[[1,0,0]],3);
+ for(const mode of ['fulltext','vector','hybrid']){
+  const left=retrieve(a,'bibliothèque',{mode,vector:[1,0,0],measureIds:['M-001']}),right=retrieve(b,'bibliothèque',{mode,vector:[1,0,0],measureIds:['M-001']});assert.ok(left.length&&right.length);assert.ok(left.every(hit=>hit.document.title==='Mandat A'));assert.ok(right.every(hit=>hit.document.title==='Mandat B'));
+ }
+});
+test('A new mandate without records has a valid empty index',()=>{assert.deepEqual(retrieve(createIndex([]),'école',{measureIds:[]}),[])});

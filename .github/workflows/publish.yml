@@ -43,23 +43,24 @@ jobs:
           cache: npm
       - run: pip install -r requirements.txt -r requirements-mcp.txt
       - run: npm ci --no-audit --no-fund --onnxruntime-node-install-cuda=skip
-      - name: Restaurer les embeddings et exports inchangés
+      - name: Restaurer les embeddings inchangés
         uses: actions/cache@v4
         with:
           path: .cache
           key: clair-cache-v2-${{ runner.os }}-${{ hashFiles('config.json', 'package-lock.json', 'requirements*.txt') }}-${{ github.sha }}
           restore-keys: |
             clair-cache-v2-${{ runner.os }}-${{ hashFiles('config.json', 'package-lock.json', 'requirements*.txt') }}-
+            clair-cache-v2-${{ runner.os }}-
             embeddings-v1-${{ runner.os }}-${{ hashFiles('config.json', 'package-lock.json') }}-
       - run: python scripts/data_cli.py sync
       - run: npm run prepare:data
       - name: Vérifier que les données et fiches générées sont committées
         run: |
-          if ! git diff --exit-code -- data/csv data/input-state.json data/aliases.json data/normalized content; then
-            echo "::error::Les données générées ne sont pas à jour. Exécutez data_cli.py sync puis npm run prepare:data, et committez les CSV, l’état, les alias et les fiches dans la branche de la PR."
+          if ! git diff --exit-code -- mandats; then
+            echo "::error::Les données générées ne sont pas à jour. Exécutez data_cli.py sync puis npm run prepare:data, et committez les CSV, l’état, les alias et les fiches de chaque mandat dans la branche de la PR."
             exit 1
           fi
-          untracked="$(git ls-files --others --exclude-standard -- data/csv data/input-state.json data/aliases.json data/normalized content)"
+          untracked="$(git ls-files --others --exclude-standard -- mandats)"
           if [ -n "$untracked" ]; then
             echo "::error::Des fichiers générés ne sont pas suivis par Git. Ajoutez-les au commit de la PR avant de relancer les contrôles."
             printf '%s\n' "$untracked"
@@ -68,18 +69,6 @@ jobs:
       - run: npm test
       - name: Construire la recherche hybride
         run: npm run build
-      - name: Préparer l’Excel courant (réutiliser le cache si inchangé)
-        run: |
-          python scripts/export_cached.py
-          mkdir -p dist/exports
-          cp build/exports/programme.xlsx dist/exports/programme.xlsx
-      - name: Fournir le classeur Excel de cette version
-        uses: actions/upload-artifact@v4
-        with:
-          name: programme-excel
-          path: build/exports/programme.xlsx
-          if-no-files-found: error
-          retention-days: 3
       - uses: actions/upload-pages-artifact@v3
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:

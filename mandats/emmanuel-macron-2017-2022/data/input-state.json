@@ -1,6 +1,5 @@
 {
-  "version": 1,
-  "excelSha256": "13b734a612c23cf5a614ecd9f4223ef8a4b490b3be4b745e574120f5b0df0a3f",
+  "version": 2,
   "csvSha256": "11de5adee10e9a968506390df5b52b42e36190a00dc9900a137989c6e70101af",
   "rows": {
     "Mesures": {
